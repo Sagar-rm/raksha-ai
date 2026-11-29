@@ -151,11 +151,10 @@ export const SHELTERS = [
     contact: '0183-2345678', status: 'open', agency: 'Punjab SDMA',
   },
   {
-    id: 's026', name: 'Mangala Stadium', shelter: 'Mangaluru, Karnataka',
+    id: 's026', name: 'Mangala Stadium', address: 'Mangaluru, Karnataka',
     lat: 12.8716, lng: 74.8430, capacity: 600, occupancy: 210,
     facilities: ['food', 'medical', 'toilets', 'electricity', 'charging'],
     contact: '0824-2345678', status: 'open', agency: 'KSDMA',
-    address: 'Mangaluru, Karnataka',
   },
   {
     id: 's027', name: 'Relief Center - Majuli', address: 'Majuli Island, Assam',

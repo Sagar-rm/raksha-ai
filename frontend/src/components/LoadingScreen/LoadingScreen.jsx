@@ -1,54 +1,28 @@
 export default function LoadingScreen() {
   return (
-    <div className="fixed inset-0 z-[100] bg-raksha-bg flex flex-col items-center justify-center">
-      {/* Radar Animation */}
-      <div className="relative w-32 h-32 mb-8">
-        {/* Outer ring */}
-        <div className="absolute inset-0 rounded-full border-2 border-raksha-blue/20" />
-        <div className="absolute inset-3 rounded-full border border-raksha-blue/15" />
-        <div className="absolute inset-6 rounded-full border border-raksha-blue/10" />
-
-        {/* Sweep */}
-        <div className="absolute inset-0 animate-radar origin-center">
-          <div className="absolute top-1/2 left-1/2 w-1/2 h-0.5 origin-left"
-            style={{
-              background: 'linear-gradient(to right, rgba(45, 212, 245, 0.6), transparent)',
-            }}
-          />
+    <div className="min-h-screen bg-rs-bg flex items-center justify-center">
+      <div className="text-center">
+        <div className="w-14 h-14 rounded-2xl bg-rs-blue flex items-center justify-center mx-auto mb-4 shadow-card-md">
+          <svg viewBox="0 0 24 24" className="w-7 h-7 fill-white" width="28" height="28">
+            <path d="M12 1L3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4z"/>
+          </svg>
         </div>
-
-        {/* Center dot */}
-        <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-3 h-3 bg-raksha-blue rounded-full animate-pulse-green" />
-
-        {/* Shield icon */}
-        <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 text-3xl">
-          🛡️
+        <h1 className="font-rajdhani font-bold text-xl text-rs-text mb-1">Raksha AI</h1>
+        <p className="text-sm text-rs-text-3">Initialising emergency platform…</p>
+        <div className="flex justify-center gap-1.5 mt-4">
+          {[0, 1, 2].map((i) => (
+            <div
+              key={i}
+              className="w-2 h-2 rounded-full bg-rs-blue"
+              style={{ animation: `pulse 1.2s ease-in-out ${i * 0.2}s infinite` }}
+            />
+          ))}
         </div>
       </div>
-
-      {/* Text */}
-      <h2 className="font-rajdhani text-2xl font-bold text-raksha-text tracking-wider mb-2">
-        RAKSHA AI
-      </h2>
-      <p className="text-xs font-mono text-raksha-text-muted tracking-widest uppercase mb-6">
-        Initializing ASTRA Engine...
-      </p>
-
-      {/* Loading bar */}
-      <div className="w-48 h-1 rounded-full bg-raksha-border overflow-hidden">
-        <div
-          className="h-full rounded-full bg-gradient-to-r from-raksha-blue to-raksha-purple"
-          style={{
-            animation: 'loadingBar 2s ease-in-out infinite',
-          }}
-        />
-      </div>
-
       <style>{`
-        @keyframes loadingBar {
-          0% { width: 0%; margin-left: 0; }
-          50% { width: 60%; margin-left: 20%; }
-          100% { width: 0%; margin-left: 100%; }
+        @keyframes pulse {
+          0%, 80%, 100% { opacity: 0.3; transform: scale(0.8); }
+          40% { opacity: 1; transform: scale(1); }
         }
       `}</style>
     </div>

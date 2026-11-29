@@ -1,0 +1,45 @@
+# RAKSHA AI — Docker Compose (development / production reference)
+# Copy to docker-compose.override.yml for local tweaks.
+version: "3.8"
+
+services:
+  backend:
+    build: ./backend
+    container_name: raksha-backend
+    ports:
+      - "8000:8000"
+    env_file:
+      - ./backend/.env
+    environment:
+      - DATABASE_URL=postgresql://postgres:postgres@db:5432/raksha_ai
+      - ENVIRONMENT=production
+    depends_on:
+      - db
+    restart: unless-stopped
+
+  db:
+    image: postgres:15-alpine
+    container_name: raksha-db
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: raksha_ai
+    volumes:
+      - raksha_db_data:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+    restart: unless-stopped
+
+  frontend:
+    build: ./frontend
+    container_name: raksha-frontend
+    ports:
+      - "5173:80"
+    environment:
+      - VITE_API_URL=http://localhost:8000
+    depends_on:
+      - backend
+    restart: unless-stopped
+
+volumes:
+  raksha_db_data:

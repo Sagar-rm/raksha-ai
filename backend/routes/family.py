@@ -1,76 +1,224 @@
-from fastapi import APIRouter, Depends, HTTPException
+"""Family safety routes with authorization and consent-based location sharing."""
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
-from pydantic import BaseModel
-from typing import Optional
+from pydantic import BaseModel, Field
+from typing import Optional, List
+from datetime import datetime, timezone
+
 from database import get_db
+from dependencies import require_user
 from models.family_group import FamilyGroup, FamilyMember
-from datetime import datetime
+from models.user import User
+from models.audit_log import AuditLog
 import random, string
 
-router = APIRouter()
+router = APIRouter(tags=["Family"])
+
+VALID_STATUSES = {"safe", "at-risk", "sos"}
+
 
 def _gen_code():
     return ''.join(random.choices(string.digits, k=6))
 
+
+def _iso(dt):
+    return dt.isoformat() if dt else None
+
+
+def _audit(db, user, action, entity_id, details):
+    db.add(AuditLog(
+        user_id=user.id,
+        user_role=user.role,
+        action=action,
+        entity_type="family",
+        entity_id=str(entity_id),
+        details=details,
+        ip_address="client",
+    ))
+    db.commit()
+
+
+def _get_group_or_404(db, group_id):
+    group = db.query(FamilyGroup).filter(FamilyGroup.id == group_id).first()
+    if not group:
+        raise HTTPException(status_code=404, detail="Group not found")
+    return group
+
+
+def _is_group_member(db, group_id, user_id):
+    return db.query(FamilyMember).filter(
+        FamilyMember.group_id == group_id,
+        FamilyMember.user_id == user_id,
+    ).first() is not None
+
+
 class CreateGroup(BaseModel):
-    name: str
-    creator_name: Optional[str] = None
+    name: str = Field(min_length=2, max_length=100)
+
 
 class JoinGroup(BaseModel):
     code: str
-    member_name: str
+    member_name: Optional[str] = None
+
 
 class CheckIn(BaseModel):
     group_id: int
     member_id: int
-    status: str = "safe"
+    status: str = Field(default="safe", pattern="^(safe|at-risk|sos)$")
+    lat: Optional[float] = Field(default=None, ge=-90, le=90)
+    lng: Optional[float] = Field(default=None, ge=-180, le=180)
+    location_name: Optional[str] = None
+    location_sharing_consent: Optional[bool] = None
+
+
+class MemberOut(BaseModel):
+    id: int
+    group_id: int
+    user_id: Optional[int] = None
+    name: Optional[str] = None
+    status: str
     lat: Optional[float] = None
     lng: Optional[float] = None
     location_name: Optional[str] = None
+    last_checkin: Optional[str] = None
+    location_sharing_consent: bool = False
 
-@router.post("/group")
-def create_group(data: CreateGroup, db: Session = Depends(get_db)):
+    class Config:
+        from_attributes = True
+
+
+class GroupOut(BaseModel):
+    id: int
+    name: str
+    join_code: str
+    created_by: Optional[int] = None
+    created_at: Optional[str] = None
+    members: List[MemberOut] = []
+
+    class Config:
+        from_attributes = True
+
+
+@router.post("/group", response_model=GroupOut, status_code=201)
+def create_group(data: CreateGroup, current_user: User = Depends(require_user), db: Session = Depends(get_db)):
+    """Create a family safety group. Creator is recorded as created_by."""
     code = _gen_code()
-    # Ensure unique code
     while db.query(FamilyGroup).filter(FamilyGroup.join_code == code).first():
         code = _gen_code()
-    group = FamilyGroup(name=data.name, join_code=code)
+    group = FamilyGroup(name=data.name, join_code=code, created_by=current_user.id)
     db.add(group)
     db.commit()
     db.refresh(group)
-    return {"id": group.id, "name": group.name, "join_code": group.join_code}
+    # Auto-add creator as a member
+    member = FamilyMember(
+        group_id=group.id,
+        user_id=current_user.id,
+        name=current_user.name or data.name,
+        status="safe",
+        last_checkin=datetime.now(timezone.utc),
+        location_sharing_consent=0,
+    )
+    db.add(member)
+    db.commit()
+    _audit(db, current_user, "family_group_create", group.id, f"name={data.name}")
+    return {
+        "id": group.id,
+        "name": group.name,
+        "join_code": group.join_code,
+        "created_by": group.created_by,
+        "created_at": _iso(group.created_at),
+        "members": [],
+    }
+
 
 @router.post("/join")
-def join_group(data: JoinGroup, db: Session = Depends(get_db)):
+def join_group(data: JoinGroup, current_user: User = Depends(require_user), db: Session = Depends(get_db)):
+    """Join a family group via join code. Links membership to the authenticated user."""
     group = db.query(FamilyGroup).filter(FamilyGroup.join_code == data.code).first()
     if not group:
         raise HTTPException(status_code=404, detail="Invalid group code")
-    member = FamilyMember(group_id=group.id, name=data.member_name, status="safe", last_checkin=datetime.now())
+    # Prevent duplicate membership for the same user
+    existing = db.query(FamilyMember).filter(
+        FamilyMember.group_id == group.id,
+        FamilyMember.user_id == current_user.id,
+    ).first()
+    if existing:
+        return {"success": True, "group_id": group.id, "group_name": group.name, "member_id": existing.id, "already_member": True}
+    member = FamilyMember(
+        group_id=group.id,
+        user_id=current_user.id,
+        name=data.member_name or current_user.name or "Member",
+        status="safe",
+        last_checkin=datetime.now(timezone.utc),
+        location_sharing_consent=0,
+    )
     db.add(member)
     db.commit()
     db.refresh(member)
+    _audit(db, current_user, "family_group_join", group.id, f"member={member.id}")
     return {"success": True, "group_id": group.id, "group_name": group.name, "member_id": member.id}
 
-@router.get("/group/{group_id}")
-def get_group(group_id: int, db: Session = Depends(get_db)):
-    group = db.query(FamilyGroup).filter(FamilyGroup.id == group_id).first()
-    if not group:
-        raise HTTPException(status_code=404, detail="Group not found")
+
+@router.get("/group/{group_id}", response_model=GroupOut)
+def get_group(group_id: int, current_user: User = Depends(require_user), db: Session = Depends(get_db)):
+    """Get group details. Only members of the group may view it."""
+    group = _get_group_or_404(db, group_id)
+    if not _is_group_member(db, group_id, current_user.id):
+        raise HTTPException(status_code=403, detail="Not a member of this family group")
     members = db.query(FamilyMember).filter(FamilyMember.group_id == group_id).all()
     return {
-        "id": group.id, "name": group.name, "join_code": group.join_code,
-        "members": [{"id": m.id, "name": m.name, "status": m.status, "lat": m.lat, "lng": m.lng, "location_name": m.location_name, "last_checkin": m.last_checkin.isoformat() if m.last_checkin else None} for m in members],
+        "id": group.id,
+        "name": group.name,
+        "join_code": group.join_code,
+        "created_by": group.created_by,
+        "created_at": _iso(group.created_at),
+        "members": [
+            {
+                "id": m.id,
+                "group_id": m.group_id,
+                "user_id": m.user_id,
+                "name": m.name,
+                "status": m.status,
+                "lat": m.lat,
+                "lng": m.lng,
+                "location_name": m.location_name,
+                "last_checkin": _iso(m.last_checkin),
+                "location_sharing_consent": bool(m.location_sharing_consent),
+            }
+            for m in members
+        ],
     }
 
+
 @router.post("/checkin")
-def checkin(data: CheckIn, db: Session = Depends(get_db)):
+def checkin(data: CheckIn, current_user: User = Depends(require_user), db: Session = Depends(get_db)):
+    """Submit a member check-in. Only the member's owner may update their own record."""
     member = db.query(FamilyMember).filter(FamilyMember.id == data.member_id).first()
     if not member:
         raise HTTPException(status_code=404, detail="Member not found")
+    # Authorization: only the user linked to this member may check in
+    if member.user_id is not None and member.user_id != current_user.id:
+        raise HTTPException(status_code=403, detail="Not authorized to check in for this member")
+    # Group membership check
+    if not _is_group_member(db, data.group_id, current_user.id):
+        raise HTTPException(status_code=403, detail="Not a member of this group")
+    if data.group_id != member.group_id:
+        raise HTTPException(status_code=400, detail="Member does not belong to this group")
+
+    # Consent-based location sharing
+    if data.lat is not None and data.lng is not None:
+        if data.location_sharing_consent is True:
+            member.location_sharing_consent = 1
+            member.lat = data.lat
+            member.lng = data.lng
+            member.location_name = data.location_name
+        else:
+            # Location provided but not consented: do not store location
+            member.lat = None
+            member.lng = None
+            member.location_name = None
     member.status = data.status
-    member.lat = data.lat
-    member.lng = data.lng
-    member.location_name = data.location_name
-    member.last_checkin = datetime.now()
+    member.last_checkin = datetime.now(timezone.utc)
     db.commit()
-    return {"success": True, "status": data.status}
+    _audit(db, current_user, "family_checkin", data.member_id, f"status={data.status}, location_shared={bool(data.location_sharing_consent)}")
+    return {"success": True, "status": data.status, "location_shared": bool(member.location_sharing_consent and member.lat is not None)}

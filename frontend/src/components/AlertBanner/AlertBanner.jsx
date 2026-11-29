@@ -1,40 +1,27 @@
-import { Link } from 'react-router-dom';
 import useAppStore from '../../store/useAppStore';
 
 export default function AlertBanner() {
   const activeAlerts = useAppStore((s) => s.activeAlerts);
-  const criticalAlerts = activeAlerts.filter(a => a.severity === 'critical' && a.status === 'active');
-
-  if (criticalAlerts.length === 0) return null;
-
-  const alert = criticalAlerts[0];
-
-  const typeIcons = {
-    flood: '🌊',
-    cyclone: '🌀',
-    earthquake: '🔴',
-    heatwave: '🔥',
-    landslide: '⛰️',
-  };
+  const critical = activeAlerts.filter((a) => a.severity === 'critical');
+  if (!critical.length) return null;
 
   return (
-    <div className="fixed top-16 left-0 right-0 z-40 bg-raksha-red/15 border-b border-raksha-red/30 backdrop-blur-md">
-      <div className="max-w-[1920px] mx-auto px-4 py-1.5 flex items-center justify-between">
-        <div className="flex items-center gap-2 overflow-hidden">
-          <span className="w-2 h-2 bg-raksha-red rounded-full animate-pulse-red flex-shrink-0" />
-          <span className="text-xs font-rajdhani font-bold text-raksha-red tracking-wider uppercase flex-shrink-0">
-            ⚠️ CRITICAL ALERT
-          </span>
-          <span className="text-xs text-raksha-text-secondary truncate">
-            {typeIcons[alert.type] || '⚠️'} {alert.name} — {alert.location}
-          </span>
+    <div className="pt-16 bg-red-900/20 border-b border-red-800/50 px-4 py-2 overflow-hidden">
+      <div className="max-w-7xl mx-auto flex items-center gap-3">
+        <span className="badge-critical flex-shrink-0 text-xs">
+          <span className="w-1.5 h-1.5 bg-red-600 rounded-full animate-pulse" />
+          {critical.length} Critical Alert{critical.length > 1 ? 's' : ''}
+        </span>
+        <div className="overflow-hidden flex-1">
+          <div className="flex gap-8 animate-ticker whitespace-nowrap" style={{ animationDuration: '30s' }}>
+            {[...critical, ...critical].map((alert, i) => (
+              <span key={i} className="text-xs text-red-400 flex-shrink-0">
+                {alert.name} — {alert.location}
+                <span className="mx-6 text-red-500">|</span>
+              </span>
+            ))}
+          </div>
         </div>
-        <Link
-          to="/alerts"
-          className="flex-shrink-0 text-xs font-rajdhani font-bold text-raksha-red hover:text-white transition-colors tracking-wide no-underline"
-        >
-          VIEW DETAILS →
-        </Link>
       </div>
     </div>
   );

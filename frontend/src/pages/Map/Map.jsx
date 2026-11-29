@@ -1,211 +1,134 @@
 import { useState, useEffect } from 'react';
 import MapView from '../../components/MapView/MapView';
-import { fetchRiskMap, fetchEarthquakes } from '../../services/disasterService';
-import { DISASTER_TYPES } from '../../constants/disasterTypes';
+import { fetchRiskMap } from '../../services/disasterService';
 import useAppStore from '../../store/useAppStore';
 
-const HISTORICAL_DISASTERS = [
-  { id: 'uttarakhand2013', name: 'Uttarakhand Floods 2013', type: 'flood', description: 'Devastating flash floods in June 2013. ~5,700 lives lost.' },
-  { id: 'kerala2018', name: 'Kerala Floods 2018', type: 'flood', description: 'Worst floods in 100 years. 483 deaths, 1.5M displaced.' },
-  { id: 'amphan2020', name: 'Cyclone Amphan 2020', type: 'cyclone', description: 'Super cyclone hitting West Bengal and Odisha coast.' },
-];
+const DISASTER_FILTER_TYPES = ['flood', 'cyclone', 'earthquake', 'heatwave', 'landslide'];
 
 export default function MapPage() {
   const [hexagons, setHexagons] = useState([]);
-  const [earthquakes, setEarthquakes] = useState([]);
-  const [activeFilters, setActiveFilters] = useState(['flood', 'cyclone', 'earthquake', 'heatwave']);
-  const [mapStyle, setMapStyle] = useState('dark');
-  const [timeSlider, setTimeSlider] = useState(0);
-  const [searchCity, setSearchCity] = useState('');
-  const [replayMode, setReplayMode] = useState(null);
-  const [replayPlaying, setReplayPlaying] = useState(false);
-  const [filterDrawerOpen, setFilterDrawerOpen] = useState(false);
-  const [replayDrawerOpen, setReplayDrawerOpen] = useState(false);
+  const [activeFilters, setActiveFilters] = useState(DISASTER_FILTER_TYPES);
+  const [loading, setLoading] = useState(true);
   const activeAlerts = useAppStore((s) => s.activeAlerts);
+  const rescueTeams = useAppStore((s) => s.rescueTeams);
 
   useEffect(() => {
-    fetchRiskMap({}).then(setHexagons);
-    fetchEarthquakes().then(setEarthquakes);
+    fetchRiskMap({})
+      .then(setHexagons)
+      .catch(() => setHexagons([]))
+      .finally(() => setLoading(false));
   }, []);
 
   const toggleFilter = (type) => {
-    setActiveFilters(prev =>
-      prev.includes(type) ? prev.filter(t => t !== type) : [...prev, type]
+    setActiveFilters((prev) =>
+      prev.includes(type) ? prev.filter((t) => t !== type) : [...prev, type]
     );
   };
 
-  const startReplay = (disaster) => {
-    setReplayMode(disaster);
-    setReplayPlaying(true);
-    setReplayDrawerOpen(false);
-    let t = 0;
-    const interval = setInterval(() => {
-      t += 6;
-      setTimeSlider(t);
-      if (t >= 72) { clearInterval(interval); setReplayPlaying(false); }
-    }, 300);
-  };
+  const filteredHex = hexagons.filter((h) =>
+    activeFilters.includes(h.type?.toLowerCase())
+  );
 
-  const filteredHexagons = hexagons.filter(h => activeFilters.length > 0);
+  // Alert markers from active store alerts
+  const alertMarkers = activeAlerts
+    .filter((a) => a.lat && a.lng)
+    .map((a) => ({
+      lat: a.lat,
+      lng: a.lng,
+      popup: `<strong>${a.name}</strong><br/>${a.location}<br/>Severity: ${a.severity}`,
+      color: 'red',
+    }));
+
+  // Team markers from store
+  const teamMarkers = rescueTeams.filter((t) => t.lat && t.lng);
 
   return (
-    <div className="h-[calc(100vh-64px)] flex flex-col relative w-full overflow-hidden">
-
-      {/* Mobile Top Controls Bar */}
-      <div className="lg:hidden flex items-center justify-between p-2 bg-raksha-bg border-b border-raksha-border z-20 gap-2">
-        <button
-          onClick={() => setFilterDrawerOpen(!filterDrawerOpen)}
-          className="flex-1 btn btn-ghost text-xs py-2 px-3 border-raksha-border flex items-center justify-center gap-1.5"
-        >
-          <span>🎯</span> Filters ({activeFilters.length})
-        </button>
-        <button
-          onClick={() => setReplayDrawerOpen(!replayDrawerOpen)}
-          className="flex-1 btn btn-ghost text-xs py-2 px-3 border-raksha-purple/30 text-raksha-purple flex items-center justify-center gap-1.5"
-        >
-          <span>🎬</span> Replay Mode
-        </button>
-      </div>
-
-      {/* Filter Panel (Desktop Overlay & Mobile Drawer) */}
-      <div className={`
-        fixed lg:absolute left-3 top-16 lg:top-3 z-30 glass rounded-xl p-3 w-[calc(100vw-24px)] sm:w-64 max-w-sm lg:w-56 border border-raksha-border transition-all duration-300
-        ${filterDrawerOpen ? 'translate-y-0 opacity-100' : '-translate-y-full lg:translate-y-0 opacity-0 lg:opacity-100 pointer-events-none lg:pointer-events-auto'}
-      `}>
-        <div className="flex items-center justify-between mb-2">
-          <p className="section-title mb-0">FILTER DISASTERS</p>
-          <button onClick={() => setFilterDrawerOpen(false)} className="lg:hidden text-raksha-text-muted text-xs p-1">✕</button>
-        </div>
-        <div className="flex flex-col gap-1">
-          {Object.values(DISASTER_TYPES).map((dt) => (
-            <button
-              key={dt.id}
-              onClick={() => toggleFilter(dt.id)}
-              className={`flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs font-rajdhani font-semibold transition-all text-left min-h-[36px]
-                ${activeFilters.includes(dt.id)
-                  ? 'bg-raksha-card-light border text-raksha-text'
-                  : 'text-raksha-text-muted hover:text-raksha-text'
-                }`}
-              style={activeFilters.includes(dt.id) ? { borderColor: dt.color + '40' } : { border: '1px solid transparent' }}
-            >
-              <span>{dt.icon}</span>
-              <span>{dt.name}</span>
-              {activeFilters.includes(dt.id) && <span className="ml-auto w-2 h-2 rounded-full" style={{ background: dt.color }} />}
-            </button>
-          ))}
+    <div className="page-container bg-rs-bg">
+      <div className="page-inner">
+        <div className="mb-4">
+          <h1 className="page-title">Disaster Risk Map</h1>
+          <p className="page-subtitle">Live risk zones, active alerts, and rescue team positions</p>
         </div>
 
-        {/* Map Style */}
-        <hr className="divider my-2.5" />
-        <p className="section-title mb-1.5">MAP STYLE</p>
-        <div className="flex gap-1">
-          {['dark', 'satellite', 'terrain'].map((style) => (
-            <button
-              key={style}
-              onClick={() => setMapStyle(style)}
-              className={`flex-1 py-1 rounded text-[10px] font-mono uppercase transition-all min-h-[32px]
-                ${mapStyle === style ? 'bg-raksha-blue/20 text-raksha-blue border border-raksha-blue/30' : 'text-raksha-text-muted hover:text-raksha-text border border-transparent'}`}
-            >
-              {style}
-            </button>
-          ))}
-        </div>
-
-        {/* City Search */}
-        <hr className="divider my-2.5" />
-        <p className="section-title mb-1.5">RISK BY CITY</p>
-        <div className="flex gap-1">
-          <input
-            type="text"
-            value={searchCity}
-            onChange={(e) => setSearchCity(e.target.value)}
-            placeholder="Enter city..."
-            className="flex-1 bg-raksha-card-light border border-raksha-border rounded-lg px-2.5 py-1.5 text-xs text-raksha-text placeholder-raksha-text-muted focus:outline-none focus:border-raksha-blue/50"
-          />
-          <button className="btn btn-primary text-xs px-3 py-1.5 min-h-[34px]">Go</button>
-        </div>
-      </div>
-
-      {/* Interactive Map */}
-      <MapView
-        center={[22.5, 82.0]}
-        zoom={5}
-        hexagons={filteredHexagons}
-        sosMarkers={[]}
-        teamMarkers={[]}
-        shelterMarkers={[]}
-        showLayers={['risk', 'evacuation', 'rescue']}
-        height="100%"
-        className="flex-1"
-      />
-
-      {/* Time Slider Bar */}
-      <div className="absolute bottom-4 sm:bottom-6 left-1/2 -translate-x-1/2 glass rounded-xl px-3 sm:px-6 py-2.5 sm:py-3 border border-raksha-border w-[calc(100%-1.5rem)] max-w-md z-20">
-        <div className="flex items-center justify-between mb-1.5 text-[10px] sm:text-xs font-mono text-raksha-text-muted">
-          <span>Now</span>
-          <span className="text-raksha-blue font-bold truncate max-w-[200px]">
-            {timeSlider === 0 ? 'CURRENT' : `+${timeSlider}h prediction`}
-            {replayPlaying && <span className="ml-2 text-raksha-amber animate-pulse">▶ REPLAY</span>}
-          </span>
-          <span>+72h</span>
-        </div>
-        <input
-          type="range"
-          min={0} max={72} step={6}
-          value={timeSlider}
-          onChange={(e) => setTimeSlider(parseInt(e.target.value))}
-          className="w-full accent-raksha-blue cursor-pointer h-2"
-        />
-      </div>
-
-      {/* Disaster Replay Panel */}
-      <div className={`
-        fixed lg:absolute right-3 top-16 lg:top-3 z-30 glass rounded-xl p-3 w-[calc(100vw-24px)] sm:w-64 max-w-sm lg:w-56 border border-raksha-purple/20 transition-all duration-300
-        ${replayDrawerOpen ? 'translate-y-0 opacity-100' : '-translate-y-full lg:translate-y-0 opacity-0 lg:opacity-100 pointer-events-none lg:pointer-events-auto'}
-      `}>
-        <div className="flex items-center justify-between mb-2">
-          <p className="section-title mb-0">🎬 DISASTER REPLAY</p>
-          <button onClick={() => setReplayDrawerOpen(false)} className="lg:hidden text-raksha-text-muted text-xs p-1">✕</button>
-        </div>
-        <p className="text-[10px] text-raksha-text-muted mb-2.5">
-          Watch historical disasters with RAKSHA AI alerts overlaid
-        </p>
-        <div className="flex flex-col gap-1.5">
-          {HISTORICAL_DISASTERS.map((d) => (
-            <button
-              key={d.id}
-              onClick={() => startReplay(d)}
-              className={`text-left p-2 rounded-lg border text-xs transition-all min-h-[44px]
-                ${replayMode?.id === d.id
-                  ? 'border-raksha-purple/40 bg-raksha-purple/10 text-raksha-purple'
-                  : 'border-raksha-border text-raksha-text-secondary hover:border-raksha-purple/30 hover:text-raksha-text'
-                }`}
-            >
-              <p className="font-rajdhani font-bold">{d.name}</p>
-              <p className="text-[10px] text-raksha-text-muted mt-0.5">{d.description}</p>
-            </button>
-          ))}
-        </div>
-        {replayMode && (
-          <button
-            onClick={() => { setReplayMode(null); setReplayPlaying(false); setTimeSlider(0); }}
-            className="btn btn-ghost w-full text-xs mt-2 py-1.5 min-h-[34px]"
-          >
-            ✕ Stop Replay
-          </button>
-        )}
-      </div>
-
-      {/* Active Alerts overlay (Desktop only) */}
-      <div className="hidden sm:flex absolute left-3 bottom-3 z-10 flex-col gap-1.5 max-w-[200px]">
-        {activeAlerts.slice(0, 2).map((alert) => (
-          <div key={alert.id} className="glass rounded-lg px-2.5 py-1.5 border border-raksha-border text-[11px]">
-            <div className="flex items-center gap-1.5">
-              <span className={`status-dot ${alert.severity === 'critical' ? 'critical' : 'high'}`} />
-              <span className="font-rajdhani font-bold text-raksha-text truncate">{alert.name}</span>
+        {/* Controls */}
+        <div className="card p-4 mb-4">
+          <div className="flex flex-col sm:flex-row gap-3 items-start sm:items-center">
+            <div>
+              <span className="section-title mb-2 inline-block">Filter by disaster type</span>
+              <div className="flex flex-wrap gap-2">
+                {DISASTER_FILTER_TYPES.map((type) => (
+                  <button
+                    key={type}
+                    onClick={() => toggleFilter(type)}
+                    className={`pill capitalize cursor-pointer transition-colors text-xs ${
+                      activeFilters.includes(type)
+                        ? 'bg-rs-blue text-white border-rs-blue'
+                        : 'hover:bg-rs-border'
+                    }`}
+                  >
+                    {type}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="sm:ml-auto flex flex-wrap gap-3 text-xs text-rs-text-3">
+              <span className="flex items-center gap-1.5">
+                <span className="w-3 h-3 rounded-full bg-red-900/20 border border-red-800/50 inline-block" />
+                Active Alerts ({activeAlerts.length})
+              </span>
+              <span className="flex items-center gap-1.5">
+                <span className="w-3 h-3 rounded bg-emerald-900/20 border border-emerald-800/50 inline-block" />
+                Rescue Teams ({teamMarkers.length})
+              </span>
             </div>
           </div>
-        ))}
+        </div>
+
+        {/* Map */}
+        <div className="card overflow-hidden" style={{ height: '65vh' }}>
+          {loading ? (
+            <div className="flex items-center justify-center h-full bg-rs-surface-2">
+              <div className="text-center">
+                <svg className="w-6 h-6 animate-spin text-rs-blue mx-auto mb-2" fill="none" viewBox="0 0 24 24">
+                  <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"/>
+                  <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/>
+                </svg>
+                <p className="text-sm text-rs-text-3">Loading risk data…</p>
+              </div>
+            </div>
+          ) : (
+            <MapView
+              center={[22.5, 82.0]}
+              zoom={5}
+              hexagons={filteredHex}
+              teamMarkers={teamMarkers}
+              markers={alertMarkers}
+              showLayers={['risk', 'rescue']}
+              height="100%"
+            />
+          )}
+        </div>
+
+        {/* Active alerts list below map */}
+        {activeAlerts.length > 0 && (
+          <div className="mt-4">
+            <h3 className="section-title">Active Alerts on Map</h3>
+            <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+              {activeAlerts.map((alert) => (
+                <div key={alert.id} className="card p-3 flex items-start gap-3">
+                  <span className={`w-2.5 h-2.5 rounded-full mt-1 flex-shrink-0 ${
+                    alert.severity === 'critical' ? 'bg-red-600 animate-pulse' :
+                    alert.severity === 'high' ? 'bg-amber-500' : 'bg-orange-400'
+                  }`} />
+                  <div>
+                    <p className="font-medium text-sm text-rs-text">{alert.name}</p>
+                    <p className="text-xs text-rs-text-3">{alert.location}</p>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

@@ -21,3 +21,4 @@ class FamilyMember(Base):
     lng = Column(Float, nullable=True)
     location_name = Column(String, nullable=True)
     last_checkin = Column(DateTime, nullable=True)
+    location_sharing_consent = Column(Integer, default=0)  # 0 = not consented, 1 = consented

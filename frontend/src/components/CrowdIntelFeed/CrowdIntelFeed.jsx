@@ -12,14 +12,14 @@ export default function CrowdIntelFeed() {
     <div>
       <div className="flex items-center justify-between mb-2">
         <p className="section-title mb-0">CROWD INTEL</p>
-        <span className="badge badge-ai text-[10px]">🛰️ LIVE</span>
+        <span className="badge badge-info text-[10px]">📡 DEMO DATA</span>
       </div>
 
       <div className="flex flex-col gap-2">
         {CROWD_SIGNALS.map((signal) => (
           <div key={signal.id} className="card-inner rounded-lg p-2.5">
             <div className="flex items-start justify-between gap-2 mb-1.5">
-              <span className="flex items-center gap-1 text-[10px] font-mono text-raksha-text-muted">
+              <span className="flex items-center gap-1 text-[10px] font-mono text-rs-text-3">
                 {signal.source === 'Twitter' ? '🐦' : signal.source === 'WhatsApp' ? '💬' : '📱'}
                 {signal.source} · {signal.location}
               </span>
@@ -27,17 +27,17 @@ export default function CrowdIntelFeed() {
                 {signal.verified ? (
                   <span className="badge badge-safe text-[9px]">✓ VERIFIED</span>
                 ) : (
-                  <span className="text-[9px] text-raksha-text-muted border border-raksha-border rounded-full px-1.5 py-0.5 font-mono">UNVERIFIED</span>
+                  <span className="text-[9px] text-rs-text-3 border border-rs-border rounded-full px-1.5 py-0.5 font-mono">UNVERIFIED</span>
                 )}
               </div>
             </div>
 
-            <p className="text-xs text-raksha-text leading-snug mb-1.5">
+            <p className="text-xs text-rs-text leading-snug mb-1.5">
               <span className="mr-1">{signal.lang}</span>
-              "{signal.text}"
+              &ldquo;{signal.text}&rdquo;
             </p>
 
-            <p className="text-[10px] font-mono text-raksha-text-muted">
+            <p className="text-[10px] font-mono text-rs-text-3">
               {getTimeAgo(signal.time)}
             </p>
           </div>

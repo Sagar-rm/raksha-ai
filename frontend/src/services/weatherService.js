@@ -1,21 +1,18 @@
-import axios from 'axios';
-
-const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000';
-const api = axios.create({ baseURL: API_URL, timeout: 10000 });
+import { api } from './api';
 
 export const fetchWeather = async (lat, lng) => {
   try {
-    const res = await api.get('/api/risk/score', { params: { lat, lng } });
+    const res = await api.get('/api/risk/score', { params: { lat, lng }, timeout: 10000 });
     return res.data;
   } catch {
-    // Fallback mock data
     return {
-      score: Math.floor(Math.random() * 40) + 40,
+      score: 73,
       temperature: 32,
       humidity: 78,
       windSpeed: 15,
       rainfall: 45,
       description: 'Heavy rainfall expected in next 12 hours',
+      source: 'demo-fallback',
     };
   }
 };

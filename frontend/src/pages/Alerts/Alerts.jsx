@@ -1,160 +1,236 @@
-import { useState } from 'react';
-import useAppStore from '../../store/useAppStore';
-import AlertCard from '../../components/AlertCard/AlertCard';
-import { getAIReport } from '../../services/aiService';
-import { getTimeAgo, formatNumber } from '../../utils/riskCalculator';
-import PredictionChart from '../../components/PredictionChart/PredictionChart';
+import { useState, useEffect } from 'react';
+import { fetchAlerts, fetchAIReport } from '../../services/alertService';
 
-const FILTER_TYPES = ['All', 'Flood', 'Cyclone', 'Earthquake', 'Heatwave'];
-const FILTER_SEVERITY = ['All', 'Critical', 'High', 'Moderate', 'Low'];
+const SEVERITY_CONFIG = {
+  critical: { cls: 'badge-critical', dot: 'bg-red-600',    label: 'Critical' },
+  high:     { cls: 'badge-high',     dot: 'bg-amber-500',  label: 'High' },
+  moderate: { cls: 'badge-moderate', dot: 'bg-orange-400', label: 'Moderate' },
+  low:      { cls: 'badge-low',      dot: 'bg-green-500',  label: 'Low' },
+};
+
+const normalizeAlert = (a) => ({
+  ...a,
+  severity: a.severity?.toLowerCase() || 'low',
+  disaster_type: a.disaster_type?.toLowerCase() || a.type?.toLowerCase() || 'other',
+  id: a.id || `alert-${Math.random()}`,
+});
+
+const getTimeAgo = (iso) => {
+  if (!iso) return '';
+  const diff = Math.floor((Date.now() - new Date(iso)) / 60000);
+  if (diff < 60) return `${diff}m ago`;
+  if (diff < 1440) return `${Math.floor(diff / 60)}h ago`;
+  return `${Math.floor(diff / 1440)}d ago`;
+};
 
 export default function Alerts() {
-  const activeAlerts = useAppStore((s) => s.activeAlerts);
+  const [alerts, setAlerts] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
   const [selectedAlert, setSelectedAlert] = useState(null);
   const [aiReport, setAiReport] = useState(null);
   const [loadingReport, setLoadingReport] = useState(false);
-  const [typeFilter, setTypeFilter] = useState('All');
-  const [severityFilter, setSeverityFilter] = useState('All');
+  const [typeFilter, setTypeFilter] = useState('all');
+  const [severityFilter, setSeverityFilter] = useState('all');
+  const [search, setSearch] = useState('');
+
+  useEffect(() => {
+    let mounted = true;
+    setLoading(true);
+    fetchAlerts({ include_inactive: 'false' })
+      .then((data) => { if (mounted) setAlerts(data.map(normalizeAlert)); })
+      .catch((err) => { if (mounted) setError(err.message || 'Unable to load alerts.'); })
+      .finally(() => { if (mounted) setLoading(false); });
+    return () => { mounted = false; };
+  }, []);
 
   const handleSelectAlert = async (alert) => {
     setSelectedAlert(alert);
     setAiReport(null);
     setLoadingReport(true);
-    const report = await getAIReport(alert.id);
-    setAiReport(report);
-    setLoadingReport(false);
+    try {
+      const report = await fetchAIReport(alert.id);
+      setAiReport(report);
+    } catch {
+      setAiReport({ report: 'AI report unavailable for this alert.', confidence: 0, dataSources: [] });
+    } finally {
+      setLoadingReport(false);
+    }
   };
 
-  const filteredAlerts = activeAlerts.filter(a => {
-    const typeMatch = typeFilter === 'All' || a.type === typeFilter.toLowerCase();
-    const sevMatch = severityFilter === 'All' || a.severity === severityFilter.toLowerCase();
-    return typeMatch && sevMatch;
+  const types = ['all', ...new Set(alerts.map((a) => a.disaster_type).filter(Boolean))];
+  const severities = ['all', 'critical', 'high', 'moderate', 'low'];
+
+  const filtered = alerts.filter((a) => {
+    const typeOk = typeFilter === 'all' || a.disaster_type === typeFilter;
+    const sevOk = severityFilter === 'all' || a.severity === severityFilter;
+    const searchOk = !search || a.name?.toLowerCase().includes(search.toLowerCase()) || a.location?.toLowerCase().includes(search.toLowerCase());
+    return typeOk && sevOk && searchOk;
   });
 
-  const DISASTER_ICONS = { flood: '🌊', cyclone: '🌀', earthquake: '🔴', heatwave: '🔥' };
-
   return (
-    <div className="min-h-screen bg-raksha-bg overflow-x-hidden">
-      <div className="max-w-6xl mx-auto px-4 py-6">
-
-        {/* Header */}
-        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 mb-6">
-          <div>
-            <h1 className="font-rajdhani font-bold text-2xl sm:text-3xl text-white">Alerts Center</h1>
-            <p className="text-raksha-text-muted text-xs sm:text-sm">{activeAlerts.length} active alerts across India</p>
-          </div>
-          <button className="btn btn-primary text-xs sm:text-sm py-2 px-4 min-h-[44px] w-full sm:w-auto">🔔 Subscribe to Alerts</button>
+    <div className="page-container bg-rs-bg">
+      <div className="page-inner">
+        <div className="mb-6">
+          <h1 className="page-title">Alerts</h1>
+          <p className="page-subtitle">Active disaster warnings and emergency alerts across India</p>
         </div>
 
         {/* Filters */}
-        <div className="flex flex-col sm:flex-row items-start sm:items-center gap-3 mb-6 p-3 bg-raksha-card border border-raksha-border rounded-xl">
-          <div className="flex flex-wrap items-center gap-1.5 w-full sm:w-auto">
-            <span className="text-xs text-raksha-text-muted font-mono mr-1">TYPE:</span>
-            {FILTER_TYPES.map(f => (
-              <button key={f} onClick={() => setTypeFilter(f)}
-                className={`px-2.5 py-1.5 rounded-lg text-xs font-rajdhani font-semibold transition-all min-h-[36px]
-                  ${typeFilter === f ? 'bg-raksha-blue/20 text-raksha-blue border border-raksha-blue/30' : 'text-raksha-text-muted hover:text-raksha-text border border-transparent'}`}>
-                {f}
-              </button>
-            ))}
-          </div>
-          <div className="hidden sm:block h-4 w-px bg-raksha-border" />
-          <div className="flex flex-wrap items-center gap-1.5 w-full sm:w-auto">
-            <span className="text-xs text-raksha-text-muted font-mono mr-1">SEVERITY:</span>
-            {FILTER_SEVERITY.map(f => (
-              <button key={f} onClick={() => setSeverityFilter(f)}
-                className={`px-2.5 py-1.5 rounded-lg text-xs font-rajdhani font-semibold transition-all min-h-[36px]
-                  ${severityFilter === f ? 'bg-raksha-blue/20 text-raksha-blue border border-raksha-blue/30' : 'text-raksha-text-muted hover:text-raksha-text border border-transparent'}`}>
-                {f}
-              </button>
-            ))}
+        <div className="card p-4 mb-4">
+          <div className="flex flex-col sm:flex-row gap-3">
+            <div className="flex-1 relative">
+              <svg className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-rs-text-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
+              </svg>
+              <input type="text" placeholder="Search alerts…" value={search} onChange={(e) => setSearch(e.target.value)}
+                className="input pl-9 text-sm" />
+            </div>
+            <select value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)} className="select text-sm flex-shrink-0 w-full sm:w-40">
+              {types.map((t) => <option key={t} value={t}>{t === 'all' ? 'All Types' : t.charAt(0).toUpperCase() + t.slice(1)}</option>)}
+            </select>
+            <select value={severityFilter} onChange={(e) => setSeverityFilter(e.target.value)} className="select text-sm flex-shrink-0 w-full sm:w-40">
+              {severities.map((s) => <option key={s} value={s}>{s === 'all' ? 'All Severities' : SEVERITY_CONFIG[s]?.label || s}</option>)}
+            </select>
           </div>
         </div>
 
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          {/* Alert List */}
-          <div className="lg:col-span-5 flex flex-col gap-2.5">
-            <p className="section-title mb-1">SELECT AN ALERT</p>
-            {filteredAlerts.length === 0 ? (
-              <div className="card text-center py-8">
-                <p className="text-raksha-text-muted text-sm">No alerts matching filters</p>
+        <div className="grid grid-cols-1 lg:grid-cols-5 gap-4">
+          {/* Alert list */}
+          <div className="lg:col-span-2 space-y-2">
+            {loading ? (
+              <div className="space-y-2">{[1,2,3].map((i) => <div key={i} className="skeleton h-24 rounded-lg" />)}</div>
+            ) : error ? (
+              <div className="card p-6 text-center">
+                <p className="text-sm font-medium text-rs-text mb-1">Unable to load alerts</p>
+                <p className="text-xs text-rs-text-3">{error}</p>
+                <button onClick={() => window.location.reload()} className="btn btn-secondary btn-sm mt-3">Retry</button>
               </div>
-            ) : filteredAlerts.map(alert => (
-              <div key={alert.id} onClick={() => handleSelectAlert(alert)} className={`cursor-pointer transition-all ${selectedAlert?.id === alert.id ? 'ring-2 ring-raksha-blue/50 rounded-xl' : ''}`}>
-                <AlertCard alert={alert} />
-              </div>
-            ))}
-          </div>
-
-          {/* Alert Detail */}
-          <div className="lg:col-span-7">
-            {selectedAlert ? (
-              <div className="flex flex-col gap-4 animate-fade-in">
-                {/* Alert Header */}
-                <div className="card border-raksha-border p-4 sm:p-5">
-                  <div className="flex items-start justify-between gap-3 mb-3">
-                    <div className="flex items-start gap-3">
-                      <div className="text-2xl sm:text-3xl flex-shrink-0">{DISASTER_ICONS[selectedAlert.type] || '⚠️'}</div>
-                      <div>
-                        <h2 className="font-rajdhani font-bold text-lg sm:text-xl text-white">{selectedAlert.name}</h2>
-                        <p className="text-xs sm:text-sm text-raksha-text-muted">📍 {selectedAlert.location}</p>
-                      </div>
-                    </div>
-                    <span className={`badge ${selectedAlert.severity === 'critical' ? 'badge-critical' : selectedAlert.severity === 'high' ? 'badge-high' : 'badge-data'} text-[10px]`}>
-                      {selectedAlert.severity?.toUpperCase()}
-                    </span>
+            ) : filtered.length === 0 ? (
+              <div className="card p-8">
+                <div className="empty-state">
+                  <div className="empty-state-icon">
+                    <svg className="w-5 h-5 text-green-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
+                    </svg>
                   </div>
-                  <p className="text-xs sm:text-sm text-raksha-text-secondary mb-3 leading-relaxed">{selectedAlert.description}</p>
-                  <div className="grid grid-cols-3 gap-2">
-                    <div className="card-inner rounded-lg p-2.5 text-center">
-                      <p className="font-mono font-bold text-raksha-red text-xs sm:text-sm">{formatNumber(selectedAlert.affectedPopulation || 0)}</p>
-                      <p className="text-[10px] text-raksha-text-muted">Affected</p>
-                    </div>
-                    <div className="card-inner rounded-lg p-2.5 text-center">
-                      <p className="font-mono font-bold text-raksha-amber text-xs sm:text-sm">{getTimeAgo(selectedAlert.onsetTime)}</p>
-                      <p className="text-[10px] text-raksha-text-muted">Duration</p>
-                    </div>
-                    <div className="card-inner rounded-lg p-2.5 text-center">
-                      <p className="font-mono font-bold text-raksha-green text-xs sm:text-sm">{selectedAlert.source || 'IMD'}</p>
-                      <p className="text-[10px] text-raksha-text-muted">Source</p>
-                    </div>
-                  </div>
-                </div>
-
-                {/* AI Situation Report */}
-                <div className="card border-raksha-purple/30 bg-raksha-purple/5 p-4 sm:p-5">
-                  <div className="flex items-center gap-2 mb-3">
-                    <span className="badge badge-ai text-[10px]">⚡ AI SITUATION REPORT</span>
-                    <span className="text-[10px] font-mono text-raksha-text-muted ml-auto">Updated every 30m</span>
-                  </div>
-                  {loadingReport ? (
-                    <div className="space-y-2">
-                      <div className="h-3 bg-raksha-border rounded animate-pulse w-full" />
-                      <div className="h-3 bg-raksha-border rounded animate-pulse w-4/5" />
-                      <div className="h-3 bg-raksha-border rounded animate-pulse w-full" />
-                      <div className="h-3 bg-raksha-border rounded animate-pulse w-3/5" />
-                    </div>
-                  ) : aiReport ? (
-                    <div>
-                      <p className="text-xs sm:text-sm text-raksha-text-secondary leading-relaxed whitespace-pre-line">{aiReport.report}</p>
-                      <div className="flex flex-wrap items-center gap-3 mt-3 pt-3 border-t border-raksha-border/50 text-[10px] font-mono text-raksha-text-muted">
-                        <span>Confidence: <span className="text-raksha-green">{Math.round((aiReport.confidence || 0.9) * 100)}%</span></span>
-                        <span>Sources: {aiReport.dataSources?.join(', ')}</span>
-                      </div>
-                    </div>
-                  ) : null}
-                </div>
-
-                {/* Risk Chart */}
-                <div className="card border-raksha-border p-4">
-                  <PredictionChart title={`${selectedAlert.name} — 72h Forecast`} />
+                  <p className="empty-state-title">No alerts found</p>
+                  <p className="empty-state-desc text-xs">
+                    {alerts.length === 0 ? 'No active alerts at this time.' : 'Try clearing your filters.'}
+                  </p>
                 </div>
               </div>
             ) : (
-              <div className="card border-raksha-border flex items-center justify-center p-8 text-center min-h-[300px]">
+              filtered.map((alert) => {
+                const cfg = SEVERITY_CONFIG[alert.severity] || SEVERITY_CONFIG.low;
+                const isSelected = selectedAlert?.id === alert.id;
+                return (
+                  <button
+                    key={alert.id}
+                    onClick={() => handleSelectAlert(alert)}
+                    className={`w-full text-left card p-4 transition-all ${
+                      isSelected ? 'ring-2 ring-rs-blue border-rs-blue/30' : 'hover:shadow-card-md'
+                    }`}
+                  >
+                    <div className="flex items-start gap-3">
+                      <div className={`w-2.5 h-2.5 rounded-full ${cfg.dot} flex-shrink-0 mt-1.5 ${alert.severity === 'critical' ? 'animate-pulse' : ''}`} />
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-start justify-between gap-2 mb-1">
+                          <p className="font-semibold text-sm text-rs-text leading-tight">{alert.name}</p>
+                          <span className={`badge flex-shrink-0 ${cfg.cls}`}>{alert.severity}</span>
+                        </div>
+                        <p className="text-xs text-rs-text-3">{alert.location}</p>
+                        <div className="flex items-center gap-3 mt-2">
+                          <span className="pill text-[10px] capitalize">{alert.disaster_type}</span>
+                          <span className="text-[11px] text-rs-text-4">{getTimeAgo(alert.onsetTime || alert.created_at)}</span>
+                        </div>
+                      </div>
+                    </div>
+                  </button>
+                );
+              })
+            )}
+          </div>
+
+          {/* Alert detail panel */}
+          <div className="lg:col-span-3">
+            {!selectedAlert ? (
+              <div className="card p-10 h-full flex items-center justify-center">
+                <div className="empty-state">
+                  <div className="empty-state-icon">
+                    <svg className="w-5 h-5 text-rs-text-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 15l-2 5L9 9l11 4-5 2zm0 0l5 5M7.188 2.239l.777 2.897M5.136 7.965l-2.898-.777M13.95 4.05l-2.122 2.122m-5.657 5.656l-2.12 2.122" />
+                    </svg>
+                  </div>
+                  <p className="empty-state-title">Select an alert</p>
+                  <p className="empty-state-desc text-xs">Click an alert on the left to see details and AI analysis.</p>
+                </div>
+              </div>
+            ) : (
+              <div className="card p-5 space-y-4 animate-fade-in">
+                {/* Header */}
                 <div>
-                  <div className="text-3xl sm:text-4xl mb-3">👆</div>
-                  <p className="text-raksha-text-muted text-xs sm:text-sm">Select an alert from the list to view detailed AI report</p>
+                  <div className="flex items-start justify-between gap-3 mb-2">
+                    <h2 className="font-rajdhani font-bold text-xl text-rs-text">{selectedAlert.name}</h2>
+                    <span className={`badge flex-shrink-0 ${SEVERITY_CONFIG[selectedAlert.severity]?.cls || 'badge-neutral'}`}>
+                      {selectedAlert.severity}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap gap-3 text-xs text-rs-text-3">
+                    <span className="flex items-center gap-1">
+                      <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z" />
+                      </svg>
+                      {selectedAlert.location}
+                    </span>
+                    <span className="pill capitalize">{selectedAlert.disaster_type}</span>
+                    <span>{getTimeAgo(selectedAlert.onsetTime || selectedAlert.created_at)}</span>
+                    {selectedAlert.source && <span>Source: {selectedAlert.source}</span>}
+                  </div>
+                </div>
+
+                {/* Description */}
+                <div className="p-4 bg-rs-surface-2 rounded-lg border border-rs-border">
+                  <p className="text-sm text-rs-text-2 leading-relaxed">{selectedAlert.description || 'No description available.'}</p>
+                </div>
+
+                {/* Affected population */}
+                {selectedAlert.affectedPopulation && (
+                  <div className="flex items-center gap-3 p-3 bg-amber-900/20 border border-amber-800/50 rounded-lg">
+                    <svg className="w-4 h-4 text-amber-600 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z" />
+                    </svg>
+                    <div>
+                      <p className="text-xs font-semibold text-amber-400">Affected Population</p>
+                      <p className="text-sm text-amber-400 font-bold">{selectedAlert.affectedPopulation?.toLocaleString('en-IN')} people</p>
+                    </div>
+                  </div>
+                )}
+
+                {/* AI Report */}
+                <div>
+                  <h3 className="section-title">AI Situation Report</h3>
+                  {loadingReport ? (
+                    <div className="space-y-2">
+                      <div className="skeleton h-4 rounded w-full" />
+                      <div className="skeleton h-4 rounded w-5/6" />
+                      <div className="skeleton h-4 rounded w-4/5" />
+                    </div>
+                  ) : aiReport ? (
+                    <div className="p-4 bg-blue-900/20 border border-blue-800/50 rounded-lg">
+                      <p className="text-sm text-rs-text-2 leading-relaxed whitespace-pre-line">{aiReport.report}</p>
+                      {aiReport.confidence > 0 && (
+                        <div className="flex items-center gap-2 mt-3 pt-3 border-t border-blue-200">
+                          <span className="text-xs text-blue-600 font-medium">Confidence: {Math.round(aiReport.confidence * 100)}%</span>
+                          {aiReport.dataSources?.length > 0 && (
+                            <span className="text-xs text-rs-text-4">· Sources: {aiReport.dataSources.join(', ')}</span>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <p className="text-xs text-rs-text-3 italic">Select an alert to load AI analysis.</p>
+                  )}
                 </div>
               </div>
             )}

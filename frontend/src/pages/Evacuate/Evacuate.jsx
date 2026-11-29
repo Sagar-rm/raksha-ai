@@ -1,178 +1,191 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import MapView from '../../components/MapView/MapView';
-import { DISASTER_TYPES } from '../../constants/disasterTypes';
-import { SHELTERS, FACILITY_ICONS, getShelterStatus } from '../../constants/shelters';
 import { getEvacuationRoute } from '../../services/aiService';
-
-const DISASTER_OPTIONS = Object.values(DISASTER_TYPES);
+import { fetchNearbyShelters } from '../../services/shelterService';
 
 export default function Evacuate() {
-  const [fromLocation, setFromLocation] = useState('');
   const [disasterType, setDisasterType] = useState('flood');
   const [route, setRoute] = useState(null);
   const [loading, setLoading] = useState(false);
-  const [blockedReports, setBlockedReports] = useState([]);
+  const [shelters, setShelters] = useState([]);
+  const [userLat, setUserLat] = useState(26.1445);
+  const [userLng, setUserLng] = useState(91.7362);
+  const [locationLabel, setLocationLabel] = useState('Guwahati, Assam (default)');
+
+  const DISASTER_OPTIONS = [
+    { value: 'flood', label: 'Flood' },
+    { value: 'cyclone', label: 'Cyclone' },
+    { value: 'earthquake', label: 'Earthquake' },
+    { value: 'heatwave', label: 'Heatwave' },
+    { value: 'fire', label: 'Fire' },
+  ];
+
+  useEffect(() => {
+    fetchNearbyShelters(userLat, userLng)
+      .then((data) => setShelters(Array.isArray(data) ? data.slice(0, 5) : []))
+      .catch(() => setShelters([]));
+  }, [userLat, userLng]);
+
+  const handleGPS = () => {
+    if (navigator.geolocation) {
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          setUserLat(pos.coords.latitude);
+          setUserLng(pos.coords.longitude);
+          setLocationLabel(`${pos.coords.latitude.toFixed(4)}°N, ${pos.coords.longitude.toFixed(4)}°E`);
+        },
+        () => setLocationLabel('GPS unavailable — using default location')
+      );
+    }
+  };
 
   const handleFindRoute = async () => {
     setLoading(true);
     try {
-      const result = await getEvacuationRoute(26.1445, 91.7362, disasterType);
+      const result = await getEvacuationRoute(userLat, userLng, disasterType);
       setRoute(result);
     } finally {
       setLoading(false);
     }
   };
 
-  const handleGPS = () => {
-    if (navigator.geolocation) {
-      navigator.geolocation.getCurrentPosition(
-        (pos) => setFromLocation(`${pos.coords.latitude.toFixed(4)}, ${pos.coords.longitude.toFixed(4)}`),
-        () => setFromLocation('Guwahati, Assam (approximate)')
-      );
-    }
-  };
-
-  const reportBlocked = () => {
-    setBlockedReports([...blockedReports, Date.now()]);
-    alert('Route blocked reported! ASTRA Engine is calculating an alternate route...');
-    setTimeout(() => handleFindRoute(), 2000);
-  };
-
-  const nearestShelters = SHELTERS.slice(0, 3);
+  const shelterMarkers = shelters
+    .filter((s) => s.lat && s.lng)
+    .map((s, i) => ({
+      lat: s.lat,
+      lng: s.lng,
+      id: s.id || i,
+      name: s.name,
+      address: s.address,
+      popup: (
+        <div className="text-xs">
+          <p className="font-bold text-blue-500 mb-1">{s.name}</p>
+          <p>{s.address || 'Address unavailable'}</p>
+        </div>
+      ),
+    }));
 
   return (
-    <div className="min-h-screen bg-raksha-bg overflow-x-hidden">
-      <div className="max-w-6xl mx-auto px-4 py-6 sm:py-8">
-        {/* Header */}
+    <div className="page-container bg-rs-bg">
+      <div className="page-inner">
         <div className="mb-6">
-          <div className="flex items-center gap-2 mb-1 flex-wrap">
-            <h1 className="font-rajdhani font-bold text-2xl sm:text-3xl text-white">Evacuation Route Finder</h1>
-            <span className="badge badge-ai text-[10px]">⚡ ASTRA</span>
-          </div>
-          <p className="text-raksha-text-muted text-xs sm:text-sm">AI-calculated safest routes out of disaster zones, updated in real-time</p>
+          <h1 className="page-title">Evacuation Route Finder</h1>
+          <p className="page-subtitle">Find the safest route to the nearest emergency shelter</p>
         </div>
 
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          {/* Control Panel */}
-          <div className="lg:col-span-5 flex flex-col gap-4">
-            {/* Input */}
-            <div className="card border-raksha-border p-4">
-              <p className="section-title mb-3">FIND ROUTE</p>
-              <div className="flex flex-col gap-3">
+        <div className="grid grid-cols-1 lg:grid-cols-5 gap-4">
+          {/* Controls */}
+          <div className="lg:col-span-2 space-y-4">
+            <div className="card p-5">
+              <h2 className="section-title">Your Situation</h2>
+              <div className="space-y-4">
                 <div>
-                  <label className="text-xs text-raksha-text-muted mb-1 block">Your Location</label>
-                  <div className="flex gap-2">
-                    <input
-                      type="text"
-                      value={fromLocation}
-                      onChange={(e) => setFromLocation(e.target.value)}
-                      placeholder="Enter address or use GPS..."
-                      className="flex-1 bg-raksha-card-light border border-raksha-border rounded-lg px-3 py-2 text-xs sm:text-sm text-raksha-text placeholder-raksha-text-muted focus:outline-none focus:border-raksha-blue/50 min-h-[44px]"
-                    />
-                    <button onClick={handleGPS} className="btn btn-ghost px-3 py-2 text-sm min-h-[44px]" title="Use GPS">
-                      📍
-                    </button>
-                  </div>
-                </div>
-                <div>
-                  <label className="text-xs text-raksha-text-muted mb-1 block">Disaster Type</label>
-                  <select
-                    value={disasterType}
-                    onChange={(e) => setDisasterType(e.target.value)}
-                    className="w-full bg-raksha-card-light border border-raksha-border rounded-lg px-3 py-2 text-xs sm:text-sm text-raksha-text focus:outline-none focus:border-raksha-blue/50 min-h-[44px]"
-                  >
-                    {DISASTER_OPTIONS.map(dt => (
-                      <option key={dt.id} value={dt.id}>{dt.icon} {dt.name}</option>
+                  <label className="label">Disaster type</label>
+                  <select value={disasterType} onChange={(e) => setDisasterType(e.target.value)} className="select">
+                    {DISASTER_OPTIONS.map((o) => (
+                      <option key={o.value} value={o.value}>{o.label}</option>
                     ))}
                   </select>
                 </div>
-                <button onClick={handleFindRoute} disabled={loading} className="btn btn-primary w-full text-xs sm:text-sm min-h-[44px]">
-                  {loading ? '⏳ Calculating...' : '🗺️ Find Safest Route'}
+
+                <div>
+                  <label className="label">Your location</label>
+                  <div className="flex gap-2">
+                    <div className="flex-1 input bg-rs-surface-2 text-xs text-rs-text-3 flex items-center truncate">
+                      {locationLabel}
+                    </div>
+                    <button onClick={handleGPS} className="btn btn-secondary btn-sm flex-shrink-0" title="Use GPS">
+                      <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z" />
+                      </svg>
+                    </button>
+                  </div>
+                </div>
+
+                <button onClick={handleFindRoute} disabled={loading} className="btn btn-primary w-full">
+                  {loading ? (
+                    <span className="flex items-center gap-2">
+                      <svg className="w-4 h-4 animate-spin" fill="none" viewBox="0 0 24 24">
+                        <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"/>
+                        <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/>
+                      </svg>
+                      Finding route…
+                    </span>
+                  ) : 'Find Evacuation Route'}
                 </button>
               </div>
             </div>
 
-            {/* Route Details */}
+            {/* Route details */}
             {route && (
-              <div className="card border-raksha-green/30 bg-raksha-green/5 p-4 animate-fade-in">
-                <div className="flex items-center gap-2 mb-3">
-                  <span className="text-lg">🟢</span>
-                  <div>
-                    <p className="section-title mb-0">ROUTE READY</p>
-                    {route.crowdVerified && (
-                      <span className="badge badge-safe text-[10px]">
-                        ✓ {route.crowdVerified} people verified
-                      </span>
-                    )}
+              <div className="card p-5 animate-fade-in">
+                <h2 className="section-title">Route Details</h2>
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="p-3 bg-rs-surface-2 rounded-lg border border-rs-border text-center">
+                    <p className="text-xs text-rs-text-3">Distance</p>
+                    <p className="font-rajdhani font-bold text-lg text-rs-text">{route.distance}</p>
+                  </div>
+                  <div className="p-3 bg-rs-surface-2 rounded-lg border border-rs-border text-center">
+                    <p className="text-xs text-rs-text-3">Walking Time</p>
+                    <p className="font-rajdhani font-bold text-lg text-rs-text">{route.walkingTime}</p>
+                  </div>
+                  <div className="p-3 bg-rs-surface-2 rounded-lg border border-rs-border text-center">
+                    <p className="text-xs text-rs-text-3">By Vehicle</p>
+                    <p className="font-rajdhani font-bold text-lg text-rs-text">{route.vehicleTime}</p>
+                  </div>
+                  <div className="p-3 bg-rs-surface-2 rounded-lg border border-rs-border text-center">
+                    <p className="text-xs text-rs-text-3">Status</p>
+                    <span className={`badge text-xs ${route.status === 'clear' ? 'badge-safe' : 'badge-warning'}`}>
+                      {route.status || 'Unknown'}
+                    </span>
                   </div>
                 </div>
-                <div className="grid grid-cols-3 gap-2 mb-3">
-                  <div className="card-inner rounded-lg p-2 text-center">
-                    <p className="font-mono font-bold text-raksha-blue text-xs sm:text-sm">{route.distance}</p>
-                    <p className="text-[10px] text-raksha-text-muted">Distance</p>
+
+                {route.crowdVerified > 0 && (
+                  <div className="mt-3 p-3 bg-emerald-900/20 border border-emerald-800/50 rounded-lg">
+                    <p className="text-xs text-emerald-400 font-medium">
+                      ✓ Verified by {route.crowdVerified} community members
+                    </p>
                   </div>
-                  <div className="card-inner rounded-lg p-2 text-center">
-                    <p className="font-mono font-bold text-raksha-text text-xs sm:text-sm">{route.walkingTime}</p>
-                    <p className="text-[10px] text-raksha-text-muted">On Foot</p>
-                  </div>
-                  <div className="card-inner rounded-lg p-2 text-center">
-                    <p className="font-mono font-bold text-raksha-green text-xs sm:text-sm">{route.vehicleTime}</p>
-                    <p className="text-[10px] text-raksha-text-muted">By Vehicle</p>
-                  </div>
-                </div>
-                <div className="flex flex-col sm:flex-row gap-2">
-                  <button onClick={reportBlocked} className="btn btn-ghost flex-1 text-xs py-2 border-raksha-red/30 text-raksha-red hover:bg-raksha-red/5 min-h-[40px]">
-                    🚧 Route Blocked
-                  </button>
-                  <button className="btn btn-ghost flex-1 text-xs py-2 min-h-[40px]">
-                    📱 SMS Route
-                  </button>
-                </div>
-                <div className="mt-2.5 p-2 bg-raksha-blue/5 rounded-lg border border-raksha-blue/20">
-                  <p className="text-[10px] text-raksha-blue">💾 Offline saved — works without internet</p>
-                </div>
+                )}
+
+                <button onClick={handleFindRoute}
+                  className="btn btn-sm w-full mt-3 bg-amber-900/20 text-amber-400 border border-amber-800/50 hover:bg-amber-800/30 text-xs">
+                  Report Route Blocked — Find Alternative
+                </button>
               </div>
             )}
 
-            {/* Nearest Shelters */}
-            <div className="card border-raksha-border p-4">
-              <p className="section-title mb-3">SHELTERS ALONG ROUTE</p>
-              <div className="flex flex-col gap-2.5">
-                {nearestShelters.map((shelter) => {
-                  const status = getShelterStatus(shelter);
-                  const occupancyPct = Math.round(shelter.occupancy / shelter.capacity * 100);
-                  return (
-                    <div key={shelter.id} className="card-inner rounded-lg p-2.5">
-                      <div className="flex items-start justify-between gap-1 mb-1">
-                        <p className="text-xs font-rajdhani font-bold text-raksha-text">{shelter.name}</p>
-                        <span className="badge text-[9px] flex-shrink-0"
-                          style={{ background: status.color + '20', color: status.color, border: `1px solid ${status.color}40` }}>
-                          {status.label}
-                        </span>
+            {/* Nearby shelters list */}
+            <div className="card p-5">
+              <h2 className="section-title">Nearby Shelters</h2>
+              {shelters.length === 0 ? (
+                <p className="text-xs text-rs-text-3 italic">No shelters loaded. Use GPS to find nearby ones.</p>
+              ) : (
+                <div className="space-y-2">
+                  {shelters.map((s, i) => (
+                    <div key={s.id || i} className="flex items-center gap-3 p-3 bg-rs-surface-2 rounded-lg border border-rs-border">
+                      <div className="w-7 h-7 rounded-lg bg-blue-900/20 text-rs-blue text-xs flex items-center justify-center font-bold flex-shrink-0">{i + 1}</div>
+                      <div className="flex-1 min-w-0">
+                        <p className="font-medium text-xs text-rs-text truncate">{s.name}</p>
+                        <p className="text-[11px] text-rs-text-3">{s.distance || 'Distance unavailable'}</p>
                       </div>
-                      <p className="text-[10px] text-raksha-text-muted mb-1.5">{shelter.address}</p>
-                      <div className="h-1.5 w-full bg-raksha-border rounded-full overflow-hidden">
-                        <div className="h-full rounded-full" style={{ width: `${occupancyPct}%`, background: status.color }} />
-                      </div>
-                      <p className="text-[10px] text-raksha-text-muted mt-1">{shelter.occupancy}/{shelter.capacity} capacity</p>
                     </div>
-                  );
-                })}
-              </div>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
 
           {/* Map */}
-          <div className="lg:col-span-7 h-[350px] sm:h-[480px] lg:h-[600px] rounded-xl overflow-hidden border border-raksha-border">
+          <div className="lg:col-span-3 card overflow-hidden" style={{ height: '480px' }}>
             <MapView
-              center={[26.14, 91.74]}
-              zoom={11}
-              hexagons={[]}
-              sosMarkers={[]}
-              teamMarkers={[]}
-              shelterMarkers={nearestShelters}
+              center={[userLat, userLng]}
+              zoom={12}
+              shelterMarkers={shelterMarkers}
               evacuationRoute={route?.path}
               showLayers={['evacuation']}
+              userLocation={{ lat: userLat, lng: userLng }}
               height="100%"
             />
           </div>

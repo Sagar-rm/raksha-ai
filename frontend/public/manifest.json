@@ -1,0 +1,17 @@
+{
+  "name": "RAKSHA AI",
+  "short_name": "RAKSHA AI",
+  "description": "India's AI-powered disaster prediction and emergency response platform.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#080c14",
+  "theme_color": "#080c14",
+  "orientation": "portrait",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}

@@ -1,45 +1,50 @@
 import { useEffect, useRef } from 'react';
-import { MapContainer, TileLayer, CircleMarker, Popup, Polyline, Marker, useMap } from 'react-leaflet';
+import {
+  MapContainer, TileLayer, CircleMarker, Popup,
+  Polyline, Marker, useMap,
+} from 'react-leaflet';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
-import { getRiskColor } from '../../utils/riskCalculator';
-import { formatNumber } from '../../utils/riskCalculator';
+import { getRiskColor, formatNumber } from '../../utils/riskCalculator';
+import { isValidLatLng } from '../../utils/latlng';
 
-// Fix Leaflet default marker icon issue with Vite
+// Leaflet default marker icons served from local package assets (no CDN).
+import markerIcon from 'leaflet/dist/images/marker-icon.png';
+import markerIcon2x from 'leaflet/dist/images/marker-icon-2x.png';
+import markerShadow from 'leaflet/dist/images/marker-shadow.png';
+
 delete L.Icon.Default.prototype._getIconUrl;
 L.Icon.Default.mergeOptions({
-  iconRetinaUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/images/marker-icon-2x.png',
-  iconUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/images/marker-icon.png',
-  shadowUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/images/marker-shadow.png',
+  iconRetinaUrl: markerIcon2x,
+  iconUrl: markerIcon,
+  shadowUrl: markerShadow,
 });
 
-const createDivIcon = (html, className = '') =>
-  L.divIcon({ html, className: `custom-map-icon ${className}`, iconSize: [32, 32], iconAnchor: [16, 16] });
+const makeDivIcon = (bg, border, emoji) =>
+  L.divIcon({
+    html: `<div style="width:30px;height:30px;background:${bg};border:2px solid ${border};border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:14px;box-shadow:0 2px 8px rgba(0,0,0,0.4);">${emoji}</div>`,
+    className: '',
+    iconSize: [30, 30],
+    iconAnchor: [15, 15],
+  });
 
-const SOSIcon = createDivIcon(`
-  <div style="width:28px;height:28px;background:rgba(255,59,92,0.9);border:2px solid #ff3b5c;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:14px;box-shadow:0 0 12px rgba(255,59,92,0.6);">
-    🆘
-  </div>`, 'sos-icon');
+const SOS_ICON     = makeDivIcon('#FEF2F2', '#DC2626', '🆘');
+const TEAM_ICON    = makeDivIcon('#F0FDF4', '#16A34A', '🚁');
+const SHELTER_ICON = makeDivIcon('#EFF6FF', '#3B82F6', '🏠');
+const USER_ICON    = makeDivIcon('#EFF6FF', '#3B82F6', '📍');
 
-const TeamIcon = createDivIcon(`
-  <div style="width:28px;height:28px;background:rgba(0,229,160,0.9);border:2px solid #00e5a0;border-radius:6px;display:flex;align-items:center;justify-content:center;font-size:14px;box-shadow:0 0 10px rgba(0,229,160,0.4);">
-    🚁
-  </div>`, 'team-icon');
-
-const ShelterIcon = createDivIcon(`
-  <div style="width:28px;height:28px;background:rgba(45,212,245,0.9);border:2px solid #2dd4f5;border-radius:6px;display:flex;align-items:center;justify-content:center;font-size:14px;box-shadow:0 0 10px rgba(45,212,245,0.4);">
-    🏠
-  </div>`, 'shelter-icon');
-
-// Map recenter helper
 function MapController({ center, zoom }) {
   const map = useMap();
   useEffect(() => {
-    if (center) map.setView(center, zoom);
+    if (center && isValidLatLng(center[0], center[1])) {
+      map.setView(center, zoom);
+    }
   }, [center, zoom, map]);
   return null;
 }
 
+// Accept either old-style (sosMarkers/teamMarkers) or new generic markers prop.
+// Generic markers use React elements for popup content (no dangerouslySetInnerHTML).
 export default function MapView({
   center = [22.5, 82.0],
   zoom = 5,
@@ -47,112 +52,166 @@ export default function MapView({
   sosMarkers = [],
   teamMarkers = [],
   shelterMarkers = [],
+  markers = [],           // generic: [{lat, lng, popup?: ReactNode, color?}]
   evacuationRoute = null,
   showLayers = ['risk'],
   height = '100%',
   onZoneClick,
+  userLocation = null,
   className = '',
 }) {
   const mapRef = useRef(null);
 
-  const DARK_TILE = 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png';
+  // Dark basemap (CartoDB Dark Matter). Falls back gracefully if the tile
+  // provider is unavailable — the dark container background keeps the map usable.
+  const DARK_TILE = 'https://{s}.basemaps.cartocdn.com/rastertiles/dark_all/{z}/{x}/{y}{r}.png';
   const DARK_ATTR = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>';
 
+  const validCenter = isValidLatLng(center[0], center[1]) ? center : [22.5, 82.0];
+
   return (
-    <div className={`relative overflow-hidden rounded-xl ${className}`} style={{ height }}>
-      <MapContainer
-        center={center}
-        zoom={zoom}
-        style={{ height: '100%', width: '100%', background: '#080c14' }}
-        ref={mapRef}
-        zoomControl={true}
-      >
-        <MapController center={center} zoom={zoom} />
+    <div className={`relative overflow-hidden rounded-lg border border-rs-border ${className}`} style={{ height }}>
+      {!isValidLatLng(center[0], center[1]) ? (
+        <div className="absolute inset-0 flex items-center justify-center bg-rs-surface-2">
+          <p className="text-sm text-rs-text-3">Map location unavailable.</p>
+        </div>
+      ) : (
+        <MapContainer
+          center={validCenter}
+          zoom={zoom}
+          style={{ height: '100%', width: '100%' }}
+          ref={mapRef}
+          zoomControl={true}
+        >
+          <MapController center={validCenter} zoom={zoom} />
 
-        {/* Dark tile layer */}
-        <TileLayer url={DARK_TILE} attribution={DARK_ATTR} />
+          {/* Dark tile layer */}
+          <TileLayer url={DARK_TILE} attribution={DARK_ATTR} />
 
-        {/* Risk Hexagons (shown as circles for demo) */}
-        {showLayers.includes('risk') && hexagons.map((hex, i) => (
-          <CircleMarker
-            key={`hex-${i}`}
-            center={[hex.lat, hex.lng]}
-            radius={22}
-            pathOptions={{
-              fillColor: getRiskColor(hex.risk),
-              fillOpacity: 0.35,
-              color: getRiskColor(hex.risk),
-              weight: 1,
-              opacity: 0.7,
-            }}
-            eventHandlers={{ click: () => onZoneClick && onZoneClick(hex) }}
-          >
-            <Popup>
-              <div className="text-xs">
-                <p className="font-bold mb-1" style={{ color: getRiskColor(hex.risk) }}>
-                  {hex.name}
-                </p>
-                <p>Risk Score: <strong>{hex.risk}/100</strong></p>
-                {hex.population && <p>Population: {formatNumber(hex.population)}</p>}
-              </div>
-            </Popup>
-          </CircleMarker>
-        ))}
+          {/* Risk Hexagons */}
+          {showLayers.includes('risk') && hexagons.map((hex, i) => {
+            if (!isValidLatLng(hex.lat, hex.lng)) return null;
+            return (
+              <CircleMarker
+                key={`hex-${i}`}
+                center={[hex.lat, hex.lng]}
+                radius={22}
+                pathOptions={{
+                  fillColor: getRiskColor(hex.risk),
+                  fillOpacity: 0.35,
+                  color: getRiskColor(hex.risk),
+                  weight: 1,
+                  opacity: 0.7,
+                }}
+                eventHandlers={{ click: () => onZoneClick && onZoneClick(hex) }}
+              >
+                <Popup>
+                  <div className="text-xs">
+                    <p className="font-bold mb-1" style={{ color: getRiskColor(hex.risk) }}>{hex.name}</p>
+                    <p>Risk Score: <strong>{hex.risk}/100</strong></p>
+                    {hex.population && <p>Population: {formatNumber(hex.population)}</p>}
+                    {hex.source === 'demo-fallback' && <p className="text-xs text-rs-text-4 mt-1">Demo data — not live</p>}
+                  </div>
+                </Popup>
+              </CircleMarker>
+            );
+          })}
 
-        {/* SOS Markers */}
-        {showLayers.includes('rescue') && sosMarkers.map((sos) => (
-          <Marker key={`sos-${sos.id}`} position={[sos.lat, sos.lng]} icon={SOSIcon}>
-            <Popup>
-              <div className="text-xs">
-                <p className="font-bold text-red-400 mb-1">🆘 SOS Active</p>
-                <p>{sos.message}</p>
-              </div>
-            </Popup>
-          </Marker>
-        ))}
+          {/* SOS Markers */}
+          {showLayers.includes('rescue') && sosMarkers.map((sos) => {
+            if (!isValidLatLng(sos.lat, sos.lng)) return null;
+            return (
+              <Marker key={`sos-${sos.id}`} position={[sos.lat, sos.lng]} icon={SOS_ICON}>
+                <Popup>
+                  <div className="text-xs">
+                    <p className="font-bold text-red-500 mb-1">SOS Active</p>
+                    <p>{sos.message}</p>
+                    {sos.source === 'demo-fallback' && <p className="text-xs text-rs-text-4 mt-1">Demo data — not live</p>}
+                  </div>
+                </Popup>
+              </Marker>
+            );
+          })}
 
-        {/* Rescue Team Markers */}
-        {showLayers.includes('rescue') && teamMarkers.map((team) => (
-          <Marker key={`team-${team.id}`} position={[team.lat, team.lng]} icon={TeamIcon}>
-            <Popup>
-              <div className="text-xs">
-                <p className="font-bold text-green-400 mb-1">🚁 {team.name}</p>
-                <p>{team.agency}</p>
-                <p>Status: <strong>{team.status}</strong></p>
-                {team.task && <p className="mt-1">{team.task}</p>}
-              </div>
-            </Popup>
-          </Marker>
-        ))}
+          {/* Rescue Team Markers */}
+          {showLayers.includes('rescue') && teamMarkers.map((team) => {
+            if (!isValidLatLng(team.lat, team.lng)) return null;
+            return (
+              <Marker key={`team-${team.id}`} position={[team.lat, team.lng]} icon={TEAM_ICON}>
+                <Popup>
+                  <div className="text-xs">
+                    <p className="font-bold text-emerald-500 mb-1">{team.name}</p>
+                    <p>{team.agency}</p>
+                    <p>Status: <strong>{team.status}</strong></p>
+                    {team.task && <p className="mt-1">{team.task}</p>}
+                    {team.source === 'demo-fallback' && <p className="text-xs text-rs-text-4 mt-1">Demo data — not live</p>}
+                  </div>
+                </Popup>
+              </Marker>
+            );
+          })}
 
-        {/* Shelter Markers */}
-        {showLayers.includes('evacuation') && shelterMarkers.map((shelter) => (
-          <Marker key={`shelter-${shelter.id}`} position={[shelter.lat, shelter.lng]} icon={ShelterIcon}>
-            <Popup>
-              <div className="text-xs">
-                <p className="font-bold text-cyan-400 mb-1">🏠 {shelter.name}</p>
-                <p>{shelter.address}</p>
-                <p>Capacity: {shelter.occupancy}/{shelter.capacity}</p>
-              </div>
-            </Popup>
-          </Marker>
-        ))}
+          {/* Shelter Markers */}
+          {showLayers.includes('evacuation') && shelterMarkers.map((shelter) => {
+            if (!isValidLatLng(shelter.lat, shelter.lng)) return null;
+            return (
+              <Marker key={`shelter-${shelter.id}`} position={[shelter.lat, shelter.lng]} icon={SHELTER_ICON}>
+                <Popup>
+                  <div className="text-xs">
+                    <p className="font-bold text-blue-500 mb-1">{shelter.name}</p>
+                    <p>{shelter.address}</p>
+                    {shelter.capacity && <p>Capacity: {shelter.occupancy ?? '?'}/{shelter.capacity}</p>}
+                    {shelter.source === 'demo-fallback' && <p className="text-xs text-rs-text-4 mt-1">Demo data — not live</p>}
+                  </div>
+                </Popup>
+              </Marker>
+            );
+          })}
 
-        {/* Evacuation Route */}
-        {showLayers.includes('evacuation') && evacuationRoute && (
+          {/* Generic markers (popup content as React elements — no dangerouslySetInnerHTML) */}
+          {markers.map((m, i) => {
+            if (!isValidLatLng(m.lat, m.lng)) return null;
+            const icon = m.color === 'red' ? SOS_ICON : SHELTER_ICON;
+            return (
+              <Marker key={`m-${i}`} position={[m.lat, m.lng]} icon={icon}>
+                {m.popup && <Popup>{m.popup}</Popup>}
+              </Marker>
+            );
+          })}
+
+          {/* User location marker */}
+          {userLocation && isValidLatLng(userLocation.lat, userLocation.lng) && (
+            <Marker position={[userLocation.lat, userLocation.lng]} icon={USER_ICON}>
+              <Popup><div className="text-xs font-bold text-blue-500">Your Location</div></Popup>
+            </Marker>
+          )}
+
+          {/* Evacuation Route */}
+        {evacuationRoute && Array.isArray(evacuationRoute) && evacuationRoute.length > 0 && (
           <Polyline
-            positions={evacuationRoute}
-            pathOptions={{ color: '#00e5a0', weight: 3, dashArray: '8 4', opacity: 0.9 }}
+            positions={evacuationRoute.filter((p) => isValidLatLng(p[0], p[1]))}
+            pathOptions={{ color: '#3B82F6', weight: 3, dashArray: '8 4', opacity: 0.9 }}
           />
         )}
-      </MapContainer>
+        </MapContainer>
+      )}
 
-      {/* Map overlay style tag */}
-      <style>{`
-        .custom-map-icon { background: none !important; border: none !important; }
-        .leaflet-pane { z-index: 400; }
-        .leaflet-control-container { z-index: 500; }
-      `}</style>
+      {/* Legend */}
+      {(sosMarkers.length > 0 || teamMarkers.length > 0 || shelterMarkers.length > 0) && (
+        <div className="absolute bottom-3 left-3 bg-rs-surface border border-rs-border rounded-lg p-2 z-[1000] shadow-card-lg">
+          <div className="flex flex-col gap-1 text-[10px]">
+            {sosMarkers.length > 0 && (
+              <span className="flex items-center gap-1.5"><span className="w-3 h-3 rounded-full bg-red-500 border border-red-600 inline-block" />SOS</span>
+            )}
+            {teamMarkers.length > 0 && (
+              <span className="flex items-center gap-1.5"><span className="w-3 h-3 rounded bg-emerald-500 border border-emerald-600 inline-block" />Teams</span>
+            )}
+            {shelterMarkers.length > 0 && (
+              <span className="flex items-center gap-1.5"><span className="w-3 h-3 rounded bg-blue-500 border border-blue-600 inline-block" />Shelters</span>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

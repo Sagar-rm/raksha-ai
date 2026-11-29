@@ -11,8 +11,10 @@ class Alert(Base):
     lat = Column(Float)
     lng = Column(Float)
     onset_time = Column(DateTime)
+    expires_at = Column(DateTime, nullable=True)
+    resolved_at = Column(DateTime, nullable=True)
     description = Column(Text)
-    status = Column(String, default="active")
-    source = Column(String)
+    status = Column(String, default="active")  # active | expired | resolved
+    source = Column(String)  # IMD | OpenWeatherMap | USGS | admin | demo
     affected_population = Column(Integer, nullable=True)
     created_at = Column(DateTime, server_default=func.now())

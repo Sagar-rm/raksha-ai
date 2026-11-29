@@ -1,209 +1,249 @@
 import { useState, useEffect } from 'react';
-import { Link, useLocation } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import useAppStore from '../../store/useAppStore';
-import LanguageSwitcher from '../LanguageSwitcher/LanguageSwitcher';
+import authService from '../../services/authService';
 
-const NAV_LINKS = [
-  { path: '/dashboard', label: 'Dashboard', icon: '📊' },
-  { path: '/map', label: 'Map', icon: '🗺️' },
-  { path: '/sos', label: 'SOS', icon: '🆘' },
-  { path: '/evacuate', label: 'Evacuate', icon: '🚨' },
-  { path: '/family', label: 'Family', icon: '👨‍👩‍👧‍👦' },
-  { path: '/alerts', label: 'Alerts', icon: '⚠️' },
-  { path: '/shelters', label: 'Shelters', icon: '🏠' },
-  { path: '/vani', label: 'VANI', icon: '🎙️' },
+const CITIZEN_NAV = [
+  { path: '/dashboard', label: 'Home' },
+  { path: '/alerts', label: 'Alerts' },
+  { path: '/shelters', label: 'Shelters' },
+  { path: '/map', label: 'Map' },
+  { path: '/family', label: 'Family' },
+  { path: '/sos', label: 'SOS', highlight: true },
+];
+
+const RESPONDER_NAV = [
+  { path: '/rescue', label: 'Incidents' },
+  { path: '/map', label: 'Map' },
+  { path: '/alerts', label: 'Alerts' },
+];
+
+const ADMIN_NAV = [
+  { path: '/admin', label: 'Dashboard' },
+  { path: '/rescue', label: 'Operations' },
+  { path: '/alerts', label: 'Alerts' },
 ];
 
 export default function Navbar() {
   const location = useLocation();
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const navigate = useNavigate();
+  const [mobileOpen, setMobileOpen] = useState(false);
+
+  const user = useAppStore((s) => s.user);
+  const isAuthenticated = useAppStore((s) => s.isAuthenticated);
+  const isAuthLoading = useAppStore((s) => s.isAuthLoading);
+  const logout = useAppStore((s) => s.logout);
   const activeAlerts = useAppStore((s) => s.activeAlerts);
-  const astraStatus = useAppStore((s) => s.astraStatus);
+  const backendStatus = useAppStore((s) => s.backendStatus);
+  const isOnline = useAppStore((s) => s.isOnline);
 
-  const criticalCount = activeAlerts.filter(a => a.severity === 'critical').length;
-  const totalActive = activeAlerts.filter(a => a.status === 'active').length;
+  const criticalCount = activeAlerts.filter((a) => a.severity === 'critical').length;
 
-  // Prevent background scroll when mobile menu is open
   useEffect(() => {
-    if (mobileMenuOpen) {
-      document.body.style.overflow = 'hidden';
-    } else {
-      document.body.style.overflow = 'unset';
-    }
-    return () => {
-      document.body.style.overflow = 'unset';
-    };
-  }, [mobileMenuOpen]);
-
-  // Close mobile menu on route change
-  useEffect(() => {
-    setMobileMenuOpen(false);
+    setMobileOpen(false);
   }, [location.pathname]);
 
+  useEffect(() => {
+    document.body.style.overflow = mobileOpen ? 'hidden' : '';
+    return () => { document.body.style.overflow = ''; };
+  }, [mobileOpen]);
+
+  const handleLogout = () => {
+    authService.logout();
+    logout();
+    navigate('/login');
+    setMobileOpen(false);
+  };
+
+  const role = user?.role || 'citizen';
+  const navLinks = role === 'admin'
+    ? ADMIN_NAV
+    : role === 'responder'
+    ? RESPONDER_NAV
+    : CITIZEN_NAV;
+
+  const isActive = (path) => location.pathname === path;
+
   return (
-    <nav className="fixed top-0 left-0 right-0 z-50 glass-strong h-16 w-full border-b border-raksha-border/60">
-      <div className="flex items-center justify-between h-full px-3 sm:px-4 lg:px-6 max-w-[1920px] mx-auto w-full gap-2">
+    <>
+      <nav className="fixed top-0 left-0 right-0 z-50 glass border-b border-rs-border h-16">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-full flex items-center justify-between gap-4">
 
-        {/* Logo — flex-shrink-0 so it never collapses */}
-        <Link to="/" className="flex items-center gap-2 no-underline group flex-shrink-0">
-          <div className="relative flex items-center justify-center w-8 h-8 sm:w-9 sm:h-9 rounded-lg bg-gradient-to-br from-raksha-red/20 to-raksha-red/5 border border-raksha-red/30 group-hover:border-raksha-red/60 transition-colors">
-            <span className="text-base sm:text-lg">🛡️</span>
-            <span className="absolute -top-0.5 -right-0.5 w-2 h-2 sm:w-2.5 sm:h-2.5 bg-raksha-red rounded-full animate-pulse-red" />
-          </div>
-          <div className="flex flex-col">
-            <span className="font-rajdhani font-bold text-base sm:text-lg text-raksha-text leading-none tracking-wider group-hover:text-raksha-blue transition-colors">
-              RAKSHA AI
-            </span>
-            <span className="text-[8px] sm:text-[9px] font-mono text-raksha-text-muted tracking-widest uppercase hidden min-[380px]:inline-block mt-0.5">
-              Predict · Protect · Survive
-            </span>
-          </div>
-        </Link>
+          {/* Logo */}
+          <Link to={isAuthenticated ? '/dashboard' : '/'} className="flex items-center gap-2.5 no-underline flex-shrink-0 group">
+            <div className="w-8 h-8 rounded-lg bg-rs-blue flex items-center justify-center flex-shrink-0">
+              <svg viewBox="0 0 24 24" className="w-4.5 h-4.5 text-white fill-white" width="18" height="18">
+                <path d="M12 1L3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4z"/>
+              </svg>
+            </div>
+            <div className="flex flex-col leading-none">
+              <span className="font-rajdhani font-bold text-base text-rs-text tracking-wide">Raksha AI</span>
+              <span className="text-[9px] text-rs-text-3 uppercase tracking-wider hidden sm:block">Emergency Platform</span>
+            </div>
+          </Link>
 
-        {/* Desktop Nav Links — hidden below lg (1024px) */}
-        {/* min-w-0 + overflow-hidden prevents links from pushing the right section */}
-        <div className="hidden lg:flex items-center gap-0.5 xl:gap-1 min-w-0 flex-shrink overflow-hidden">
-          {NAV_LINKS.map((link) => {
-            const isActive = location.pathname === link.path;
-            return (
+          {/* Desktop Nav */}
+          <div className="hidden md:flex items-center gap-1">
+            {isAuthenticated && navLinks.map((link) => (
               <Link
                 key={link.path}
                 to={link.path}
-                className={`flex items-center gap-1 lg:px-2 xl:px-2.5 py-1.5 rounded-lg text-[11px] xl:text-xs font-rajdhani font-semibold tracking-wide transition-all no-underline whitespace-nowrap flex-shrink-0
-                  ${isActive
-                    ? 'bg-raksha-blue/15 text-raksha-blue border border-raksha-blue/30 shadow-[0_0_12px_rgba(45,212,245,0.15)]'
-                    : 'text-raksha-text-secondary hover:text-raksha-text hover:bg-raksha-card-light/50'
-                  }`}
+                className={`px-3 py-2 rounded-lg text-sm font-medium transition-all duration-150 no-underline flex items-center gap-1.5 ${
+                  link.highlight
+                    ? isActive(link.path)
+                      ? 'bg-red-600 text-white'
+                      : 'bg-red-900/20 text-red-400 hover:bg-red-800/30 hover:text-white border border-red-800/50'
+                    : isActive(link.path)
+                     ? 'bg-rs-blue text-white font-semibold'
+                     : 'text-rs-text-3 hover:text-rs-text hover:bg-rs-surface-2'
+                }`}
               >
-                {/* Icon hidden at lg, visible at xl to save space */}
-                <span className="hidden xl:inline text-xs">{link.icon}</span>
-                <span>{link.label}</span>
-                {link.label === 'SOS' && (
-                  <span className="w-1.5 h-1.5 bg-raksha-red rounded-full animate-pulse-red flex-shrink-0" />
+                {link.label}
+                {link.label === 'Alerts' && criticalCount > 0 && (
+                  <span className="w-4 h-4 bg-red-600 text-white text-[10px] rounded-full flex items-center justify-center font-bold">
+                    {criticalCount}
+                  </span>
                 )}
               </Link>
-            );
-          })}
-        </div>
-
-        {/* Right Section — flex-shrink-0 so controls never get squished */}
-        <div className="flex items-center gap-1.5 sm:gap-2 flex-shrink-0">
-
-          {/* Active Disasters Badge — hidden on xs, visible sm+ */}
-          {totalActive > 0 && (
-            <div className={`badge ${criticalCount > 0 ? 'badge-critical' : 'badge-high'} hidden sm:flex text-[10px] py-1 px-2 items-center gap-1 whitespace-nowrap`}>
-              <span className={`status-dot ${criticalCount > 0 ? 'critical' : 'high'}`} />
-              <span>{totalActive} ACTIVE</span>
-            </div>
-          )}
-
-          {/* ASTRA Status Badge — desktop only (lg+) */}
-          <div className="hidden lg:flex items-center gap-1.5 px-2 py-1 rounded-md bg-raksha-green/5 border border-raksha-green/20 whitespace-nowrap">
-            <span className="w-2 h-2 bg-raksha-green rounded-full animate-pulse-green flex-shrink-0" />
-            <span className="text-[10px] font-mono text-raksha-green font-bold tracking-wider">
-              ASTRA {astraStatus.online ? 'ONLINE' : 'OFFLINE'}
-            </span>
+            ))}
+            {!isAuthenticated && !isAuthLoading && (
+              <>
+                <Link to="/login" className="text-rs-text-3 hover:text-rs-text px-3 py-2 rounded-lg text-sm font-medium no-underline transition-colors">Sign In</Link>
+                <Link to="/register" className="btn btn-primary btn-sm no-underline">Get Started</Link>
+              </>
+            )}
           </div>
 
-          {/* Language Switcher */}
-          <LanguageSwitcher />
-
-          {/* About Link — desktop only (lg+) */}
-          <Link
-            to="/about"
-            className={`hidden lg:flex items-center gap-1 px-2 xl:px-2.5 py-1.5 rounded-lg text-[11px] xl:text-xs font-rajdhani font-semibold tracking-wide transition-all no-underline whitespace-nowrap
-              ${location.pathname === '/about'
-                ? 'bg-raksha-blue/15 text-raksha-blue border border-raksha-blue/30'
-                : 'text-raksha-text-secondary hover:text-raksha-text hover:bg-raksha-card-light/50'
-              }`}
-          >
-            ℹ️ About
-          </Link>
-
-          {/* Hamburger Button — visible below lg */}
-          <button
-            className="lg:hidden flex items-center justify-center w-10 h-10 rounded-lg hover:bg-raksha-card-light transition-colors border border-raksha-border/50 focus:outline-none focus:ring-1 focus:ring-raksha-blue/40 flex-shrink-0"
-            onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-            aria-label="Toggle navigation menu"
-            aria-expanded={mobileMenuOpen}
-          >
-            <div className="relative w-5 h-4 flex flex-col justify-between items-center">
-              <span className={`w-full h-0.5 bg-raksha-text transition-all duration-300 transform origin-center ${mobileMenuOpen ? 'rotate-45 translate-y-1.5' : ''}`} />
-              <span className={`w-full h-0.5 bg-raksha-text transition-all duration-200 ${mobileMenuOpen ? 'opacity-0 scale-x-0' : ''}`} />
-              <span className={`w-full h-0.5 bg-raksha-text transition-all duration-300 transform origin-center ${mobileMenuOpen ? '-rotate-45 -translate-y-2.5' : ''}`} />
+          {/* Right side */}
+          <div className="flex items-center gap-2">
+            {/* Backend status indicator */}
+            <div className="hidden sm:flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-rs-surface-2 border border-rs-border">
+              <span className={`w-1.5 h-1.5 rounded-full ${
+                !isOnline ? 'bg-gray-400' :
+                backendStatus === 'online' ? 'bg-green-500' :
+                backendStatus === 'offline' ? 'bg-amber-400' :
+                'bg-gray-300'
+              }`} />
+              <span className="text-[10px] text-rs-text-3 font-medium">
+                {!isOnline ? 'Offline' : backendStatus === 'online' ? 'Live' : backendStatus === 'offline' ? 'Demo' : '…'}
+              </span>
             </div>
-          </button>
+
+            {isAuthenticated && (
+              <div className="hidden md:flex items-center gap-2">
+                <Link to="/profile" className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-rs-surface-2 border border-rs-border hover:border-rs-blue/40 transition-colors no-underline">
+                  <div className="w-6 h-6 rounded-full bg-rs-blue text-white text-xs flex items-center justify-center font-bold uppercase flex-shrink-0">
+                    {user?.name?.[0] || 'U'}
+                  </div>
+                  <div className="flex flex-col leading-none">
+                    <span className="text-xs font-medium text-rs-text">{user?.name || 'User'}</span>
+                    <span className={`text-[10px] font-semibold capitalize ${
+                      role === 'admin' ? 'text-purple-600' :
+                      role === 'responder' ? 'text-amber-600' :
+                      'text-rs-blue'
+                    }`}>{role}</span>
+                  </div>
+                </Link>
+                <button onClick={handleLogout} className="btn btn-ghost btn-sm text-red-500 hover:bg-red-900/20">
+                  Sign out
+                </button>
+              </div>
+            )}
+
+            {/* Mobile menu button */}
+            <button
+              onClick={() => setMobileOpen(!mobileOpen)}
+              className="md:hidden p-2 rounded-lg text-rs-text-3 hover:text-rs-text hover:bg-rs-surface-2 transition-colors"
+              aria-label="Toggle menu"
+            >
+              {mobileOpen ? (
+                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+                </svg>
+              ) : (
+                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6h16M4 12h16M4 18h16" />
+                </svg>
+              )}
+            </button>
+          </div>
         </div>
-      </div>
+      </nav>
 
-      {/* Mobile / Tablet Slide Drawer (< lg) */}
-      <div
-        className={`lg:hidden fixed inset-x-0 top-16 bottom-0 bg-raksha-bg/95 backdrop-blur-2xl border-t border-raksha-border/60 transition-all duration-300 ease-in-out z-50 overflow-y-auto flex flex-col justify-between p-4 sm:p-6
-          ${mobileMenuOpen ? 'opacity-100 translate-y-0 pointer-events-auto' : 'opacity-0 -translate-y-4 pointer-events-none'}`}
-      >
-        <div className="flex flex-col gap-4">
-
-          {/* Navigation Grid */}
-          <div>
-            <p className="section-title mb-2.5 px-1">MAIN NAVIGATION</p>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              {NAV_LINKS.map((link) => {
-                const isActive = location.pathname === link.path;
-                return (
-                  <Link
-                    key={link.path}
-                    to={link.path}
-                    onClick={() => setMobileMenuOpen(false)}
-                    className={`flex items-center gap-3 px-4 py-3 rounded-xl text-base font-rajdhani font-bold tracking-wide transition-all no-underline min-h-[48px]
-                      ${isActive
-                        ? 'bg-raksha-blue/15 text-raksha-blue border border-raksha-blue/40 shadow-[0_0_15px_rgba(45,212,245,0.15)]'
-                        : 'text-raksha-text-secondary hover:text-raksha-text bg-raksha-card-light/40 border border-raksha-border/40'
-                      }`}
-                  >
-                    <span className="text-xl flex-shrink-0">{link.icon}</span>
-                    <span className="flex-1">{link.label}</span>
-                    {link.label === 'SOS' && (
-                      <span className="badge badge-critical text-[10px] px-2 py-0.5">SOS</span>
-                    )}
+      {/* Mobile Menu Overlay */}
+      {mobileOpen && (
+        <div className="fixed inset-0 z-40 md:hidden" onClick={() => setMobileOpen(false)}>
+          <div className="absolute inset-0 bg-black/20" />
+          <div
+            className="absolute top-16 left-0 right-0 bg-rs-surface border-b border-rs-border shadow-lg"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-4 py-3 space-y-1">
+              {isAuthenticated ? (
+                <>
+                  {/* User info */}
+                  <Link to="/profile" className="flex items-center gap-3 px-3 py-3 mb-2 bg-rs-surface-2 rounded-lg no-underline hover:bg-rs-border/40 transition-colors">
+                    <div className="w-9 h-9 rounded-full bg-rs-blue text-white text-sm flex items-center justify-center font-bold uppercase flex-shrink-0">
+                      {user?.name?.[0] || 'U'}
+                    </div>
+                    <div className="flex-1">
+                      <p className="font-semibold text-sm text-rs-text">{user?.name || 'User'}</p>
+                      <p className={`text-xs capitalize font-medium ${
+                        role === 'admin' ? 'text-purple-600' :
+                        role === 'responder' ? 'text-amber-600' :
+                        'text-rs-blue'
+                      }`}>{role}</p>
+                    </div>
+                    <span className="text-xs text-rs-text-3">Settings →</span>
                   </Link>
-                );
-              })}
 
-              {/* About inside mobile menu */}
-              <Link
-                to="/about"
-                onClick={() => setMobileMenuOpen(false)}
-                className={`flex items-center gap-3 px-4 py-3 rounded-xl text-base font-rajdhani font-bold tracking-wide transition-all no-underline min-h-[48px] sm:col-span-2
-                  ${location.pathname === '/about'
-                    ? 'bg-raksha-blue/15 text-raksha-blue border border-raksha-blue/40'
-                    : 'text-raksha-text-secondary hover:text-raksha-text bg-raksha-card-light/40 border border-raksha-border/40'
-                  }`}
-              >
-                <span className="text-xl flex-shrink-0">ℹ️</span>
-                <span className="flex-1">About RAKSHA AI</span>
-              </Link>
+                  {navLinks.map((link) => (
+                    <Link
+                      key={link.path}
+                      to={link.path}
+                      className={`flex items-center px-3 py-3 rounded-lg text-sm font-medium no-underline transition-colors ${
+                        link.highlight
+                          ? 'bg-red-900/20 text-red-400 font-semibold'
+                          : isActive(link.path)
+                          ? 'bg-rs-blue-light text-rs-blue font-semibold'
+                          : 'text-rs-text-2 hover:bg-rs-surface-2'
+                      }`}
+                    >
+                      {link.label}
+                      {link.label === 'Alerts' && criticalCount > 0 && (
+                        <span className="ml-auto w-5 h-5 bg-red-600 text-white text-[10px] rounded-full flex items-center justify-center font-bold">
+                          {criticalCount}
+                        </span>
+                      )}
+                    </Link>
+                  ))}
+
+                  {/* Additional links */}
+                  <Link to="/vani" className="flex items-center px-3 py-3 rounded-lg text-sm font-medium text-rs-text-2 hover:bg-rs-surface-2 no-underline">
+                    VANI Assistant
+                  </Link>
+                  {(role === 'admin') && (
+                    <Link to="/admin" className="flex items-center px-3 py-3 rounded-lg text-sm font-medium text-rs-text-2 hover:bg-rs-surface-2 no-underline">
+                      Admin Console
+                    </Link>
+                  )}
+
+                  <div className="pt-2 border-t border-rs-border mt-2">
+                    <button onClick={handleLogout} className="w-full text-left px-3 py-3 text-sm font-medium text-red-500 hover:bg-red-900/20 rounded-lg transition-colors">
+                      Sign out
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <Link to="/login" className="flex items-center px-3 py-3 rounded-lg text-sm font-medium text-rs-text-2 no-underline">Sign In</Link>
+                  <Link to="/register" className="flex items-center px-3 py-3 rounded-lg text-sm font-semibold text-rs-blue bg-rs-blue-light no-underline">Get Started</Link>
+                </>
+              )}
             </div>
           </div>
         </div>
-
-        {/* Footer Status Panel */}
-        <div className="mt-6 pt-4 border-t border-raksha-border/60 flex flex-col gap-3">
-          <div className="flex items-center justify-between px-1">
-            <span className="text-xs font-mono text-raksha-text-muted">ASTRA AI ENGINE</span>
-            <span className="text-xs font-mono text-raksha-green font-bold flex items-center gap-1.5">
-              <span className="w-2 h-2 bg-raksha-green rounded-full animate-pulse-green" />
-              {astraStatus.confidence}% CONFIDENCE
-            </span>
-          </div>
-
-          {totalActive > 0 && (
-            <div className={`badge ${criticalCount > 0 ? 'badge-critical' : 'badge-high'} w-full justify-center py-2.5 text-xs font-rajdhani tracking-wider`}>
-              <span className={`status-dot ${criticalCount > 0 ? 'critical' : 'high'}`} />
-              {totalActive} ACTIVE DISASTER ALERTS
-            </div>
-          )}
-        </div>
-      </div>
-    </nav>
+      )}
+    </>
   );
 }

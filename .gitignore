@@ -1,17 +1,24 @@
 # Python
 backend/venv/
-backend/__pycache__/
-backend/*.pyc
+**/__pycache__/
+*.py[cod]
 backend/.env
+
+# SQLite database
+backend/raksha_ai.db
 
 # Node
 frontend/node_modules/
 frontend/.env
 frontend/build/
+frontend/dist/
 
 # OS
 .DS_Store
 Thumbs.db
+
+# Logs
+*.log
 
 # IDE
 .vscode/settings.json

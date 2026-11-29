@@ -5,7 +5,6 @@ export default function RiskMeter({ score = 0, location = '', size = 'md', showL
   const [displayScore, setDisplayScore] = useState(0);
   const level = getRiskLevel(score);
 
-  // Animate the number counting up
   useEffect(() => {
     let start = 0;
     const step = score / 40;
@@ -34,19 +33,18 @@ export default function RiskMeter({ score = 0, location = '', size = 'md', showL
   return (
     <div className="w-full">
       {location && (
-        <p className="text-xs text-raksha-text-muted mb-1 truncate">📍 {location}</p>
+        <p className="text-xs text-rs-text-3 mb-1 truncate">📍 {location}</p>
       )}
 
       <div className="flex items-end gap-3 mb-2">
-        {/* Score Number */}
         <span className={`font-mono font-bold leading-none ${cfg.scoreText}`}
           style={{ color: level.color }}>
           {String(displayScore).padStart(2, '0')}
         </span>
         <div className="flex flex-col pb-1">
-          <span className="text-xs text-raksha-text-muted font-mono">/100</span>
+          <span className="text-xs text-rs-text-3 font-mono">/100</span>
           {showLabel && (
-            <span className={`font-rajdhani font-bold ${cfg.labelText} tracking-wide`}
+            <span className={`font-semibold ${cfg.labelText} tracking-wide`}
               style={{ color: level.color }}>
               {level.label}
             </span>
@@ -55,7 +53,7 @@ export default function RiskMeter({ score = 0, location = '', size = 'md', showL
       </div>
 
       {/* Bar */}
-      <div className={`w-full ${cfg.barH} bg-raksha-border rounded-full overflow-hidden`}>
+      <div className={`w-full ${cfg.barH} bg-rs-border rounded-full overflow-hidden`}>
         <div
           className="h-full rounded-full transition-all duration-1000 ease-out"
           style={{
@@ -67,7 +65,7 @@ export default function RiskMeter({ score = 0, location = '', size = 'md', showL
       </div>
 
       {showLabel && (
-        <p className="text-[10px] text-raksha-text-muted mt-1">{level.description}</p>
+        <p className="text-[10px] text-rs-text-3 mt-1">{level.description}</p>
       )}
     </div>
   );

@@ -1,6 +1,9 @@
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Query, Depends, HTTPException
 from pydantic import BaseModel
 from typing import Optional
+from sqlalchemy.orm import Session
+from database import get_db
+from models.alert import Alert
 from services.claude_service import vani_respond, get_shelter_recommendation, generate_situation_report
 from services.weather_service import get_weather
 
@@ -51,15 +54,33 @@ async def get_recommendation(request: RecommendRequest):
     }
 
 @router.get("/report/{alert_id}")
-async def get_ai_report(alert_id: str):
+async def get_ai_report(
+    alert_id: str,
+    db: Session = Depends(get_db),
+):
     """Generate or retrieve AI situation report for an alert."""
-    from services.alert_service import get_active_alerts_combined
-    alerts = await get_active_alerts_combined()
-    alert = next((a for a in alerts if a["id"] == alert_id), None)
+    try:
+        alert_id_int = int(alert_id)
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=404, detail="Alert not found")
+    alert = db.query(Alert).filter(Alert.id == alert_id_int).first()
     if not alert:
-        alert = {"name": "Active Disaster", "type": "flood", "location": "India", "lat": 22.5, "lng": 82.0, "severity": "high"}
-    weather = await get_weather(alert["lat"], alert["lng"])
-    report = await generate_situation_report(alert, weather)
+        raise HTTPException(status_code=404, detail="Alert not found")
+    alert_dict = {
+        "id": alert.id,
+        "type": alert.disaster_type,
+        "name": alert.location_name,
+        "location": alert.location_name,
+        "lat": alert.lat,
+        "lng": alert.lng,
+        "severity": alert.severity,
+        "description": alert.description,
+        "status": alert.status,
+        "source": alert.source,
+        "affected_population": alert.affected_population,
+    }
+    weather = await get_weather(alert.lat, alert.lng)
+    report = await generate_situation_report(alert_dict, weather)
     return {
         "alert_id": alert_id,
         "report": report,

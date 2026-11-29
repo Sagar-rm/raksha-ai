@@ -1,193 +1,113 @@
 import { Link } from 'react-router-dom';
 
+const FEATURES = [
+  { title: 'AI Risk Prediction', desc: 'ASTRA Engine combines weather data, seismic activity, terrain analysis, and historical patterns to predict disaster risk with ~94% accuracy.', icon: 'M9.663 17h4.673M12 3v1m6.364 1.636l-.707.707M21 12h-1M4 12H3m3.343-5.657l-.707-.707m2.828 9.9a5 5 0 117.072 0l-.548.547A3.374 3.374 0 0014 18.469V19a2 2 0 11-4 0v-.531c0-.895-.356-1.754-.988-2.386l-.548-.547z' },
+  { title: 'Emergency SOS', desc: 'One-tap SOS with GPS location sharing. SOS requests are routed to the nearest available rescue teams with acknowledgement and status tracking.', icon: 'M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9' },
+  { title: 'VANI AI Chat', desc: 'Multilingual AI emergency assistant supporting 14 Indian languages. Provides real-time guidance on evacuation, shelters, and risk information.', icon: 'M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z' },
+  { title: 'Shelter Discovery', desc: 'Real-time shelter locations with AI-powered recommendations based on family size, accessibility needs, and proximity to your location.', icon: 'M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6' },
+  { title: 'Family Safety', desc: 'Create family groups with 6-digit join codes. Consent-based location sharing and check-in system to track family member safety during disasters.', icon: 'M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z' },
+  { title: 'Responder Operations', desc: 'Professional incident management console for responders. SOS acknowledgement, team assignment, real-time status updates, and AI-optimized team deployment.', icon: 'M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2' },
+];
+
 const TECH_STACK = [
-  { name: 'React 19', role: 'Frontend Framework', icon: '⚛️', color: '#61dafb' },
-  { name: 'FastAPI', role: 'Backend API', icon: '⚡', color: '#009688' },
-  { name: 'Claude AI', role: 'AI Engine (ASTRA)', icon: '🤖', color: '#a78bfa' },
-  { name: 'OpenWeatherMap', role: 'Real-time Weather', icon: '🌤️', color: '#2dd4f5' },
-  { name: 'USGS Feed', role: 'Earthquake Data', icon: '🔴', color: '#e74c3c' },
-  { name: 'PostgreSQL', role: 'Primary Database', icon: '🐘', color: '#336791' },
-  { name: 'Leaflet.js', role: 'Interactive Maps', icon: '🗺️', color: '#00e5a0' },
-  { name: 'Tailwind CSS', role: 'Styling', icon: '🎨', color: '#38bdf8' },
-  { name: 'Recharts', role: 'Data Visualization', icon: '📈', color: '#f5a623' },
-  { name: 'Zustand', role: 'State Management', icon: '🐻', color: '#ff6b35' },
-  { name: 'Vercel', role: 'Frontend Deploy', icon: '▲', color: '#ffffff' },
-  { name: 'Render', role: 'Backend Deploy', icon: '🚀', color: '#46e3b7' },
-];
-
-const JEEVAN_FACTORS = [
-  { factor: 'Rainfall Intensity', weight: '25%', icon: '🌧️' },
-  { factor: 'River Water Levels', weight: '20%', icon: '🌊' },
-  { factor: 'Historical Disasters', weight: '15%', icon: '📊' },
-  { factor: 'Terrain Elevation', weight: '15%', icon: '⛰️' },
-  { factor: 'Soil Saturation', weight: '10%', icon: '🌱' },
-  { factor: 'Building Density', weight: '10%', icon: '🏘️' },
-  { factor: 'ASTRA AI Analysis', weight: '5%', icon: '⚡' },
-];
-
-const FEATURES_LIST = [
-  { icon: '🎯', name: 'Jeevan Score', desc: 'Hyperlocal 0-100 disaster risk score, updated every 30 minutes' },
-  { icon: '⚡', name: 'ASTRA Engine', desc: 'Claude-powered AI prediction with 94% accuracy' },
-  { icon: '🎬', name: 'Disaster Replay', desc: 'Historical disaster time-lapse with RAKSHA alerts overlaid' },
-  { icon: '📰', name: 'AI Situation Report', desc: 'Auto-generated 2-paragraph briefings per active disaster' },
-  { icon: '🛣️', name: 'Route Crowd Verification', desc: 'Community-verified evacuation routes in real time' },
-  { icon: '👻', name: 'Ghost Member Detection', desc: 'Auto-flags missing family members during active disasters' },
-  { icon: '🗣️', name: 'VANI Dialect Support', desc: 'Understands informal Hindi, Bhojpuri, and regional dialects' },
-  { icon: '📱', name: 'SMS Backup Generator', desc: 'Emergency SMS for feature phones without internet' },
-  { icon: '🏠', name: 'AI Shelter Recommender', desc: 'Picks best shelter based on family size, elderly status, distance' },
-  { icon: '🚁', name: 'AI Task Optimizer', desc: 'Optimizes rescue team assignments, saves ~34 minutes response time' },
+  { name: 'React 19', role: 'Frontend' },
+  { name: 'FastAPI', role: 'Backend API' },
+  { name: 'Claude AI', role: 'ASTRA Engine' },
+  { name: 'PostgreSQL', role: 'Database' },
+  { name: 'Leaflet.js', role: 'Maps' },
+  { name: 'Tailwind CSS', role: 'UI' },
+  { name: 'Zustand', role: 'State Management' },
+  { name: 'Recharts', role: 'Data Visualization' },
 ];
 
 export default function About() {
   return (
-    <div className="min-h-screen bg-raksha-bg overflow-x-hidden">
-      <div className="max-w-5xl mx-auto px-4 py-8 sm:py-10">
+    <div className="page-container bg-rs-bg">
+      <div className="max-w-4xl mx-auto px-4 sm:px-6 py-10">
 
-        {/* Header */}
-        <div className="text-center mb-8 sm:mb-12">
-          <div className="text-4xl sm:text-5xl mb-3 sm:mb-4">🛡️</div>
-          <h1 className="font-rajdhani font-bold text-3xl sm:text-4xl text-white mb-2 sm:mb-3">How RAKSHA AI Works</h1>
-          <p className="text-raksha-text-muted text-xs sm:text-sm max-w-2xl mx-auto px-2">
-            A full-stack disaster prediction and emergency response platform built for India's 1.2 billion people.
-            Built by Sagar · BIT Bengaluru.
+        {/* Hero */}
+        <div className="text-center mb-12">
+          <div className="w-16 h-16 rounded-2xl bg-rs-blue flex items-center justify-center mx-auto mb-4 shadow-card-md">
+            <svg viewBox="0 0 24 24" className="w-8 h-8 fill-white" width="32" height="32">
+              <path d="M12 1L3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4z"/>
+            </svg>
+          </div>
+          <h1 className="font-rajdhani font-bold text-4xl text-rs-text mb-3">About Raksha AI</h1>
+          <p className="text-rs-text-3 max-w-2xl mx-auto leading-relaxed">
+            Raksha AI is an AI-powered disaster preparedness and emergency response platform built for India.
+            It connects citizens, first responders, and administrators through intelligent, real-time tools
+            designed to protect lives when disasters strike.
           </p>
-          <div className="flex flex-col sm:flex-row items-center justify-center gap-3 mt-4 sm:mt-6">
-            <a href="https://github.com/Sagar-rm/raksha-ai" target="_blank" rel="noopener noreferrer"
-              className="btn btn-ghost text-xs sm:text-sm border-raksha-border hover:border-raksha-blue min-h-[44px] w-full sm:w-auto">
-              ⭐ View on GitHub
-            </a>
-            <Link to="/dashboard" className="btn btn-primary text-xs sm:text-sm no-underline min-h-[44px] w-full sm:w-auto">
-              🗺️ Live Dashboard
-            </Link>
+          <div className="flex flex-wrap justify-center gap-3 mt-6">
+            <Link to="/register" className="btn btn-primary no-underline">Get Started</Link>
+            <Link to="/dashboard" className="btn btn-secondary no-underline">Go to Dashboard</Link>
           </div>
         </div>
 
-        {/* Architecture */}
-        <section className="mb-10 sm:mb-12">
-          <p className="section-title text-center mb-4">SYSTEM ARCHITECTURE</p>
-          <div className="card border-raksha-border p-4 sm:p-6">
-            <div className="flex flex-col items-center gap-3 sm:gap-4">
-              {/* User Layer */}
-              <div className="flex flex-wrap justify-center gap-2 sm:gap-4 w-full">
-                {['Web Browser', 'Mobile Phone', 'Feature Phone (SMS)'].map(l => (
-                  <div key={l} className="card-inner rounded-xl px-3 sm:px-4 py-2 text-[11px] sm:text-xs text-center text-raksha-text-secondary flex-1 min-w-[120px]">{l}</div>
-                ))}
-              </div>
-              <div className="text-raksha-text-muted text-xs">↕ HTTPS / WebSocket</div>
-              {/* Frontend */}
-              <div className="w-full card-inner rounded-xl p-3 text-center border border-raksha-blue/20">
-                <p className="text-xs sm:text-sm font-bold text-raksha-blue">React + Tailwind + Leaflet.js (Vercel)</p>
-                <p className="text-[10px] sm:text-xs text-raksha-text-muted mt-0.5">Dashboard · Map · SOS · VANI · Family · Shelters</p>
-              </div>
-              <div className="text-raksha-text-muted text-xs">↕ REST API</div>
-              {/* Backend */}
-              <div className="w-full card-inner rounded-xl p-3 text-center border border-raksha-green/20">
-                <p className="text-xs sm:text-sm font-bold text-raksha-green">FastAPI + Python (Render)</p>
-                <p className="text-[10px] sm:text-xs text-raksha-text-muted mt-0.5">Risk · Alerts · SOS · Evacuation · Family · AI · Rescue</p>
-              </div>
-              <div className="flex flex-wrap justify-center items-center gap-3 sm:gap-6 text-raksha-text-muted text-xs sm:text-sm">
-                <span>↕ SQL</span>
-                <span>↕ API</span>
-                <span>↕ API</span>
-                <span>↕ Claude</span>
-              </div>
-              {/* Data Sources */}
-              <div className="flex gap-2 sm:gap-3 flex-wrap justify-center w-full">
-                {['PostgreSQL (Supabase)', 'OpenWeatherMap', 'USGS Earthquakes', 'Claude AI (ASTRA)'].map(s => (
-                  <div key={s} className="card-inner rounded-lg px-2.5 sm:px-3 py-1.5 text-[10px] text-raksha-text-muted text-center">{s}</div>
-                ))}
-              </div>
-            </div>
-          </div>
-        </section>
-
-        {/* Jeevan Score */}
-        <section className="mb-10 sm:mb-12">
-          <p className="section-title text-center mb-4">JEEVAN SCORE CALCULATION</p>
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            <div>
-              <p className="text-xs sm:text-sm text-raksha-text-secondary mb-4 leading-relaxed">
-                The Jeevan Score is India's first hyperlocal disaster risk score. It combines multiple real-world
-                data streams and runs them through ASTRA's AI model to produce a single 0-100 score for your exact location.
-              </p>
-              <div className="flex flex-col gap-2.5">
-                {JEEVAN_FACTORS.map((f) => (
-                  <div key={f.factor} className="flex items-center gap-3">
-                    <span className="text-base flex-shrink-0">{f.icon}</span>
-                    <div className="flex-1">
-                      <div className="flex justify-between text-xs mb-1">
-                        <span className="text-raksha-text-secondary">{f.factor}</span>
-                        <span className="font-mono text-raksha-blue font-bold">{f.weight}</span>
-                      </div>
-                      <div className="h-1.5 bg-raksha-border rounded-full overflow-hidden">
-                        <div className="h-full bg-raksha-blue/60 rounded-full" style={{ width: f.weight }} />
-                      </div>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-            <div className="card border-raksha-green/20 flex flex-col justify-center items-center p-6 sm:p-8">
-              <div className="font-mono font-bold text-6xl sm:text-7xl text-raksha-amber mb-2">73</div>
-              <div className="font-rajdhani font-bold text-raksha-amber text-lg sm:text-xl mb-1">Very High Risk</div>
-              <p className="text-xs text-raksha-text-muted text-center">Guwahati, Assam · ASTRA update 2 min ago</p>
-              <div className="h-2 w-full bg-raksha-border rounded-full overflow-hidden mt-4">
-                <div className="h-full w-[73%] rounded-full" style={{ background: 'linear-gradient(to right, #f5a62399, #f5a623)', boxShadow: '0 0 10px #f5a62380' }} />
-              </div>
-              <p className="text-[10px] text-raksha-green mt-3">⚡ Powered by Claude AI + OpenWeatherMap + IMD</p>
-            </div>
-          </div>
-        </section>
-
-        {/* Key Features */}
-        <section className="mb-10 sm:mb-12">
-          <p className="section-title text-center mb-4">10 SIGNATURE FEATURES</p>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            {FEATURES_LIST.map((f) => (
-              <div key={f.name} className="card border-raksha-border p-3.5">
-                <div className="flex items-start gap-3">
-                  <span className="text-xl sm:text-2xl flex-shrink-0">{f.icon}</span>
-                  <div>
-                    <p className="font-rajdhani font-bold text-raksha-text text-xs sm:text-sm">{f.name}</p>
-                    <p className="text-[11px] text-raksha-text-muted leading-snug mt-0.5">{f.desc}</p>
-                  </div>
+        {/* Features */}
+        <div className="mb-12">
+          <h2 className="font-rajdhani font-bold text-2xl text-rs-text text-center mb-6">Platform Features</h2>
+          <div className="grid sm:grid-cols-2 gap-4">
+            {FEATURES.map((f) => (
+              <div key={f.title} className="card p-5 flex gap-4">
+                <div className="w-10 h-10 rounded-lg bg-rs-blue-light text-rs-blue flex items-center justify-center flex-shrink-0">
+                  <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.75} d={f.icon} />
+                  </svg>
+                </div>
+                <div>
+                  <h3 className="font-semibold text-sm text-rs-text mb-1">{f.title}</h3>
+                  <p className="text-xs text-rs-text-3 leading-relaxed">{f.desc}</p>
                 </div>
               </div>
             ))}
           </div>
-        </section>
+        </div>
 
         {/* Tech Stack */}
-        <section className="mb-10 sm:mb-12">
-          <p className="section-title text-center mb-4">TECHNOLOGY STACK</p>
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
-            {TECH_STACK.map((tech) => (
-              <div key={tech.name} className="card border-raksha-border text-center p-3">
-                <div className="text-xl sm:text-2xl mb-1">{tech.icon}</div>
-                <p className="font-rajdhani font-bold text-raksha-text text-xs sm:text-sm">{tech.name}</p>
-                <p className="text-[10px] text-raksha-text-muted">{tech.role}</p>
+        <div className="mb-12">
+          <h2 className="font-rajdhani font-bold text-2xl text-rs-text text-center mb-6">Technology Stack</h2>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            {TECH_STACK.map((t) => (
+              <div key={t.name} className="card p-4 text-center">
+                <p className="font-semibold text-sm text-rs-text">{t.name}</p>
+                <p className="text-xs text-rs-text-3 mt-0.5">{t.role}</p>
               </div>
             ))}
           </div>
-        </section>
+        </div>
 
-        {/* Team */}
-        <section>
-          <p className="section-title text-center mb-4">BUILT BY</p>
-          <div className="card border-raksha-border text-center p-6 sm:p-8 max-w-sm mx-auto">
-            <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-full bg-gradient-to-br from-raksha-blue/30 to-raksha-purple/30 border border-raksha-blue/30 flex items-center justify-center text-2xl mx-auto mb-3">
-              👨‍💻
-            </div>
-            <h2 className="font-rajdhani font-bold text-lg sm:text-xl text-white mb-1">Sagar</h2>
-            <p className="text-xs sm:text-sm text-raksha-text-muted mb-4">BIT Bengaluru · Full Stack & AI</p>
-            <div className="flex gap-2 justify-center">
-              <a href="https://github.com/Sagar-rm" target="_blank" rel="noopener noreferrer"
-                className="btn btn-ghost text-xs py-2 px-3 no-underline min-h-[36px]">GitHub ↗</a>
-              <a href="https://linkedin.com/in/sagar-rm" target="_blank" rel="noopener noreferrer"
-                className="btn btn-primary text-xs py-2 px-3 no-underline min-h-[36px]">LinkedIn ↗</a>
-            </div>
+        {/* Emergency Numbers */}
+        <div className="card p-6 border-red-800/50 bg-red-900/20">
+          <h2 className="font-rajdhani font-bold text-xl text-rs-text mb-4">Emergency Helplines</h2>
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+            {[
+              { name: 'National Emergency', num: '112' },
+              { name: 'NDMA Helpline',      num: '1078' },
+              { name: 'Ambulance',          num: '108' },
+              { name: 'Fire & Rescue',      num: '101' },
+              { name: 'Police',             num: '100' },
+              { name: 'Flood Relief',       num: '1800-180-5999' },
+            ].map((c) => (
+              <a key={c.num} href={`tel:${c.num}`}
+                className="p-3 rounded-lg border border-red-800/50 text-center no-underline hover:bg-red-900/20 transition-colors">
+                <p className="text-xs text-rs-text-3">{c.name}</p>
+                <p className="font-rajdhani font-bold text-lg text-red-600">{c.num}</p>
+              </a>
+            ))}
           </div>
-        </section>
+        </div>
+
+        {/* Disclaimer */}
+        <div className="mt-6 p-4 bg-rs-surface-2 border border-rs-border rounded-lg">
+          <p className="text-xs text-rs-text-3 leading-relaxed">
+            <strong className="text-rs-text">Disclaimer:</strong> Raksha AI is an academic demonstration platform.
+            In any life-threatening emergency, please immediately call <strong>112</strong> (National Emergency) or
+            other official helplines. Do not rely solely on this application for emergency response.
+            AI predictions are based on available data and may not be accurate. Official government
+            warnings and directives take precedence at all times.
+          </p>
+        </div>
       </div>
     </div>
   );

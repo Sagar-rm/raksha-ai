@@ -1,40 +1,100 @@
-from fastapi import APIRouter, Depends
+"""Rescue team routes (DB-backed) and responder coordination."""
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 from pydantic import BaseModel
+from typing import Optional, List
+from datetime import datetime
+
 from database import get_db
-from services.claude_service import optimize_team_assignments
-from services.sos_service import get_active_sos
+from dependencies import require_user, require_responder, require_admin, require_approved_responder
+from models.rescue_team import RescueTeam
+from models.sos_request import SOSRequest
+from models.user import User
+from models.audit_log import AuditLog
 
-router = APIRouter()
+router = APIRouter(tags=["Rescue"])
 
-class AssignTeam(BaseModel):
-    sos_id: int
 
-DEMO_TEAMS = [
-    {"id": "team-001", "name": "NDRF Alpha", "agency": "NDRF", "members": 25, "lat": 26.18, "lng": 91.72, "status": "active", "task": "Rescuing stranded families in Kamrup district"},
-    {"id": "team-002", "name": "NDRF Bravo", "agency": "NDRF", "members": 30, "lat": 26.10, "lng": 91.80, "status": "en-route", "task": "Moving towards Sonitpur flood zone"},
-    {"id": "team-003", "name": "SDRF Unit 4", "agency": "SDRF Assam", "members": 18, "lat": 26.20, "lng": 91.65, "status": "active", "task": "Distributing relief supplies at Zone B"},
-    {"id": "team-004", "name": "IAF Rescue Wing", "agency": "Indian Air Force", "members": 12, "lat": 19.85, "lng": 86.40, "status": "standby", "task": "On standby for cyclone response"},
-    {"id": "team-005", "name": "Navy Flood Relief", "agency": "Indian Navy", "members": 40, "lat": 26.05, "lng": 91.90, "status": "active", "task": "Boat rescue operations in Morigaon"},
-]
+class TeamOut(BaseModel):
+    id: int
+    name: str
+    agency: Optional[str] = None
+    members: int
+    lat: Optional[float] = None
+    lng: Optional[float] = None
+    status: str
+    current_task: Optional[str] = None
 
-@router.get("/teams")
-async def get_teams():
-    """Get all rescue teams and their positions."""
-    return DEMO_TEAMS
+    class Config:
+        from_attributes = True
 
-@router.post("/teams/{team_id}/assign")
-async def assign_team(team_id: str, data: AssignTeam):
-    """Assign a rescue team to an SOS request."""
-    return {"success": True, "team_id": team_id, "sos_id": data.sos_id, "status": "assigned"}
 
-@router.get("/optimize")
-async def optimize_assignments():
-    """Use Claude AI to suggest optimal team assignments."""
-    demo_sos = [
-        {"id": "sos-001", "lat": 26.15, "lng": 91.74, "message": "3 families stranded"},
-        {"id": "sos-002", "lat": 26.17, "lng": 91.72, "message": "Medical emergency"},
-        {"id": "sos-003", "lat": 19.81, "lng": 86.50, "message": "Cyclone shelter needed"},
-    ]
-    result = await optimize_team_assignments(demo_sos, DEMO_TEAMS)
-    return result
+class TeamStatusUpdate(BaseModel):
+    status: str
+    current_task: Optional[str] = None
+
+
+VALID_TEAM_STATUSES = {"standby", "active", "en-route", "off-duty"}
+
+
+def _audit(db, user, action, entity_id, details):
+    db.add(AuditLog(
+        user_id=user.id,
+        user_role=user.role,
+        action=action,
+        entity_type="rescue_team",
+        entity_id=str(entity_id),
+        details=details,
+        ip_address="client",
+    ))
+    db.commit()
+
+
+@router.get("/teams", response_model=List[TeamOut])
+def get_teams(current_user: User = Depends(require_user), db: Session = Depends(get_db)):
+    """List rescue teams and their positions (any authenticated user)."""
+    teams = db.query(RescueTeam).all()
+    return teams
+
+
+@router.get("/teams/{team_id}", response_model=TeamOut)
+def get_team(team_id: int, current_user: User = Depends(require_user), db: Session = Depends(get_db)):
+    team = db.query(RescueTeam).filter(RescueTeam.id == team_id).first()
+    if not team:
+        raise HTTPException(status_code=404, detail="Rescue team not found")
+    return team
+
+
+@router.put("/teams/{team_id}/status", response_model=TeamOut)
+def update_team_status(
+    team_id: int,
+    data: TeamStatusUpdate,
+    current_user: User = Depends(require_approved_responder),
+    db: Session = Depends(get_db),
+):
+    """Responder/Admin: update a rescue team's status and task."""
+    if data.status not in VALID_TEAM_STATUSES:
+        raise HTTPException(status_code=400, detail=f"Invalid status. Allowed: {', '.join(VALID_TEAM_STATUSES)}")
+    team = db.query(RescueTeam).filter(RescueTeam.id == team_id).first()
+    if not team:
+        raise HTTPException(status_code=404, detail="Rescue team not found")
+    team.status = data.status
+    team.current_task = data.current_task
+    db.commit()
+    _audit(db, current_user, "team_status_update", team_id, f"status={data.status}, task={data.current_task}")
+    return team
+
+
+@router.get("/stats")
+def get_rescue_stats(current_user: User = Depends(require_user), db: Session = Depends(get_db)):
+    """Rescue operation statistics."""
+    teams = db.query(RescueTeam).all()
+    active_sos = db.query(SOSRequest).filter(SOSRequest.status.in_(["active", "responding"])).count()
+    return {
+        "total_teams": len(teams),
+        "teams_standby": sum(1 for t in teams if t.status == "standby"),
+        "teams_active": sum(1 for t in teams if t.status == "active"),
+        "teams_en_route": sum(1 for t in teams if t.status == "en-route"),
+        "teams_off_duty": sum(1 for t in teams if t.status == "off-duty"),
+        "active_sos": active_sos,
+    }

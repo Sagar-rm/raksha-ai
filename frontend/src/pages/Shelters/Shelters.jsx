@@ -1,9 +1,13 @@
-import { useState } from 'react';
-import { SHELTERS, FACILITY_ICONS, getShelterStatus } from '../../constants/shelters';
+import { useState, useEffect } from 'react';
 import MapView from '../../components/MapView/MapView';
+import { fetchNearbyShelters } from '../../services/shelterService';
 import { getShelterRecommendation } from '../../services/aiService';
 
-const STATES = ['All States', 'Assam', 'West Bengal', 'Odisha', 'Maharashtra', 'Tamil Nadu', 'Kerala', 'Gujarat', 'Uttar Pradesh', 'Bihar', 'Delhi', 'Andhra Pradesh', 'Karnataka'];
+const STATES = [
+  'All States', 'Assam', 'West Bengal', 'Odisha', 'Maharashtra',
+  'Tamil Nadu', 'Kerala', 'Gujarat', 'Uttar Pradesh', 'Bihar',
+  'Delhi', 'Andhra Pradesh', 'Karnataka',
+];
 
 export default function Shelters() {
   const [selectedState, setSelectedState] = useState('All States');
@@ -12,180 +16,249 @@ export default function Shelters() {
   const [loadingRec, setLoadingRec] = useState(false);
   const [hasElderly, setHasElderly] = useState(false);
   const [familySize, setFamilySize] = useState(2);
+  const [shelters, setShelters] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
+  const [view, setView] = useState('list'); // 'list' | 'map'
+  const [userLat, setUserLat] = useState(26.1445);
+  const [userLng, setUserLng] = useState(91.7362);
+
+  useEffect(() => {
+    let mounted = true;
+    setLoading(true);
+    fetchNearbyShelters(userLat, userLng)
+      .then((data) => { if (mounted) setShelters(Array.isArray(data) ? data : []); })
+      .catch((err) => { if (mounted) { setError(err.message || 'Unable to load shelters.'); setShelters([]); } })
+      .finally(() => { if (mounted) setLoading(false); });
+    return () => { mounted = false; };
+  }, [userLat, userLng]);
+
+  const handleGPS = () => {
+    if (navigator.geolocation) {
+      navigator.geolocation.getCurrentPosition(
+        (pos) => { setUserLat(pos.coords.latitude); setUserLng(pos.coords.longitude); },
+        () => {}
+      );
+    }
+  };
 
   const handleAIRecommend = async () => {
     setLoadingRec(true);
-    const result = await getShelterRecommendation({ hasElderly, familySize, lat: 26.14, lng: 91.74 });
-    setAiRec(result);
-    setLoadingRec(false);
+    try {
+      const result = await getShelterRecommendation({ hasElderly, familySize, lat: userLat, lng: userLng });
+      setAiRec(result);
+    } catch {
+      setAiRec({ shelter: { name: 'Nearest Shelter', reason: 'AI unavailable — showing nearest option.', distance: '—' }, confidence: 0 });
+    } finally {
+      setLoadingRec(false);
+    }
   };
 
-  const handleCheckIn = (shelter) => {
-    alert(`✅ Checked in to ${shelter.name}. Your family has been notified.`);
-  };
+  const mapMarkers = shelters
+    .filter((s) => s.lat && s.lng)
+    .map((s, i) => ({
+      lat: s.lat,
+      lng: s.lng,
+      id: s.id || i,
+      name: s.name,
+      address: s.address,
+      popup: (
+        <div className="text-xs">
+          <p className="font-bold text-blue-500 mb-1">{s.name}</p>
+          <p>{s.address || 'Address unavailable'}</p>
+        </div>
+      ),
+    }));
 
   return (
-    <div className="min-h-screen bg-raksha-bg overflow-x-hidden">
-      <div className="max-w-6xl mx-auto px-4 py-6">
-
+    <div className="page-container bg-rs-bg">
+      <div className="page-inner">
         {/* Header */}
-        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 mb-6">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
           <div>
-            <h1 className="font-rajdhani font-bold text-2xl sm:text-3xl text-white">Shelter Finder</h1>
-            <p className="text-raksha-text-muted text-xs sm:text-sm">{SHELTERS.filter(s => s.status === 'open').length} shelters open across India</p>
+            <h1 className="page-title">Shelter Finder</h1>
+            <p className="page-subtitle">Locate emergency shelters near you</p>
           </div>
-          <select
-            value={selectedState}
-            onChange={(e) => setSelectedState(e.target.value)}
-            className="bg-raksha-card border border-raksha-border rounded-lg px-3 py-2 text-xs sm:text-sm text-raksha-text focus:outline-none min-h-[44px] w-full sm:w-auto"
-          >
-            {STATES.map(s => <option key={s}>{s}</option>)}
-          </select>
+          <div className="flex items-center gap-2">
+            <button onClick={handleGPS}
+              className="btn btn-secondary btn-sm">
+              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z" />
+              </svg>
+              Use My Location
+            </button>
+            <div className="flex rounded-lg border border-rs-border overflow-hidden">
+              {['list', 'map'].map((v) => (
+                <button key={v} onClick={() => setView(v)}
+                  className={`px-3 py-1.5 text-xs font-medium transition-colors capitalize ${
+                     view === v ? 'bg-rs-blue text-white' : 'bg-rs-surface-2 text-rs-text-3 hover:bg-rs-border'
+                  }`}>
+                  {v}
+                </button>
+              ))}
+            </div>
+          </div>
         </div>
 
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          {/* Shelter List & Recommender */}
-          <div className="lg:col-span-5 flex flex-col gap-4">
-
-            {/* AI Recommender */}
-            <div className="card border-raksha-purple/30 bg-raksha-purple/5 p-4">
-              <div className="flex items-center gap-2 mb-3">
-                <span className="badge badge-ai text-[10px]">⚡ AI RECOMMENDER</span>
+        {/* AI Recommendation Panel */}
+        <div className="card p-5 mb-4 border-blue-800/50 bg-blue-900/20">
+          <div className="flex flex-col sm:flex-row sm:items-end gap-4">
+            <div>
+              <h3 className="text-xs font-bold uppercase tracking-wide text-rs-blue mb-2">AI Shelter Recommendation</h3>
+              <div className="flex flex-wrap gap-4">
+                <label className="flex items-center gap-2 text-sm text-rs-text-2 cursor-pointer">
+                  <input type="checkbox" checked={hasElderly} onChange={(e) => setHasElderly(e.target.checked)}
+                    className="w-4 h-4 rounded border-rs-border text-rs-blue focus:ring-rs-blue" />
+                  Elderly / disabled member
+                </label>
+                <label className="flex items-center gap-2 text-sm text-rs-text-2">
+                  <span>Family size:</span>
+                  <input type="number" min={1} max={20} value={familySize} onChange={(e) => setFamilySize(+e.target.value)}
+                    className="w-16 input-sm text-center" />
+                </label>
               </div>
-              <div className="flex flex-col gap-3 mb-3">
-                <div className="flex items-center justify-between text-xs text-raksha-text-secondary">
-                  <span>Family size</span>
-                  <div className="flex items-center gap-2">
-                    <button onClick={() => setFamilySize(Math.max(1, familySize - 1))} className="w-8 h-8 rounded bg-raksha-border text-raksha-text hover:bg-raksha-border-light min-h-[32px] flex items-center justify-center font-bold">−</button>
-                    <span className="w-6 text-center font-mono text-sm">{familySize}</span>
-                    <button onClick={() => setFamilySize(familySize + 1)} className="w-8 h-8 rounded bg-raksha-border text-raksha-text hover:bg-raksha-border-light min-h-[32px] flex items-center justify-center font-bold">+</button>
-                  </div>
-                </div>
-                <div className="flex items-center justify-between text-xs text-raksha-text-secondary">
-                  <span>Has elderly/disabled member</span>
-                  <button
-                    onClick={() => setHasElderly(!hasElderly)}
-                    className={`w-12 h-6 rounded-full transition-all relative ${hasElderly ? 'bg-raksha-purple' : 'bg-raksha-border'}`}
-                    aria-label="Toggle elderly status"
-                  >
-                    <span className={`absolute top-1 w-4 h-4 rounded-full bg-white transition-all ${hasElderly ? 'right-1' : 'left-1'}`} />
-                  </button>
-                </div>
-              </div>
-              <button onClick={handleAIRecommend} disabled={loadingRec} className="btn btn-ai w-full text-xs sm:text-sm min-h-[44px]">
-                {loadingRec ? '⏳ Finding best shelter...' : '🤖 Get AI Recommendation'}
-              </button>
-              {aiRec && (
-                <div className="mt-3 p-3 bg-raksha-purple/10 rounded-lg border border-raksha-purple/20 animate-fade-in">
-                  <p className="text-xs font-bold text-raksha-purple mb-1">✓ Recommended: {aiRec.shelter?.name}</p>
-                  <p className="text-[11px] text-raksha-text-secondary leading-relaxed">{aiRec.shelter?.reason}</p>
-                </div>
-              )}
             </div>
-
-            {/* Shelter Cards */}
-            <div className="flex flex-col gap-2.5 max-h-[450px] lg:max-h-[500px] overflow-y-auto pr-1">
-              {SHELTERS.map((shelter) => {
-                const status = getShelterStatus(shelter);
-                const occupancyPct = Math.round((shelter.occupancy / shelter.capacity) * 100);
-                return (
-                  <button
-                    key={shelter.id}
-                    onClick={() => setSelectedShelter(shelter)}
-                    className={`card text-left hover:scale-[1.01] transition-all p-3 sm:p-4 ${selectedShelter?.id === shelter.id ? 'ring-2 ring-raksha-blue/40' : ''}`}
-                  >
-                    <div className="flex items-start justify-between gap-2 mb-1.5">
-                      <p className="font-rajdhani font-bold text-xs sm:text-sm text-raksha-text">{shelter.name}</p>
-                      <span className="badge text-[9px] flex-shrink-0"
-                        style={{ background: status.color + '20', color: status.color, border: `1px solid ${status.color}40` }}>
-                        {status.label}
-                      </span>
-                    </div>
-                    <p className="text-[10px] sm:text-xs text-raksha-text-muted mb-2">📍 {shelter.address}</p>
-                    <div className="flex items-center gap-2 mb-2">
-                      <div className="flex-1 h-1.5 bg-raksha-border rounded-full overflow-hidden">
-                        <div className="h-full rounded-full" style={{ width: `${occupancyPct}%`, background: status.color }} />
-                      </div>
-                      <span className="text-[10px] font-mono text-raksha-text-muted">{occupancyPct}%</span>
-                    </div>
-                    <div className="flex flex-wrap gap-1">
-                      {shelter.facilities.slice(0, 4).map(f => (
-                        <span key={f} className="text-sm" title={f}>{FACILITY_ICONS[f]}</span>
-                      ))}
-                      {shelter.facilities.length > 4 && (
-                        <span className="text-[10px] text-raksha-text-muted">+{shelter.facilities.length - 4} more</span>
-                      )}
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
+            <button onClick={handleAIRecommend} disabled={loadingRec}
+              className="btn btn-primary btn-sm flex-shrink-0">
+              {loadingRec ? (
+                <svg className="w-4 h-4 animate-spin" fill="none" viewBox="0 0 24 24">
+                  <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"/>
+                  <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/>
+                </svg>
+              ) : null}
+              Get Recommendation
+            </button>
           </div>
 
-          {/* Map + Detail */}
-          <div className="lg:col-span-7 flex flex-col gap-4">
-            <div className="h-[300px] sm:h-[400px] lg:h-[350px] rounded-xl overflow-hidden border border-raksha-border">
-              <MapView
-                center={[22.5, 82.0]}
-                zoom={5}
-                hexagons={[]}
-                shelterMarkers={SHELTERS}
-                showLayers={['evacuation']}
-                height="100%"
-              />
-            </div>
-
-            {/* Shelter Detail */}
-            {selectedShelter && (
-              <div className="card border-raksha-blue/30 p-4 sm:p-5 animate-fade-in">
-                <div className="flex flex-col sm:flex-row items-start justify-between gap-2 mb-3">
-                  <div>
-                    <h3 className="font-rajdhani font-bold text-base sm:text-lg text-white">{selectedShelter.name}</h3>
-                    <p className="text-xs text-raksha-text-muted">📍 {selectedShelter.address}</p>
-                  </div>
-                  <span className="badge badge-data text-[10px] self-start sm:self-auto">{selectedShelter.agency}</span>
-                </div>
-
-                <div className="grid grid-cols-3 gap-2 mb-3">
-                  <div className="card-inner rounded-lg p-2 text-center">
-                    <p className="font-mono font-bold text-raksha-text text-sm sm:text-base">{selectedShelter.capacity}</p>
-                    <p className="text-[10px] text-raksha-text-muted">Capacity</p>
-                  </div>
-                  <div className="card-inner rounded-lg p-2 text-center">
-                    <p className="font-mono font-bold text-raksha-amber text-sm sm:text-base">{selectedShelter.occupancy}</p>
-                    <p className="text-[10px] text-raksha-text-muted">Current</p>
-                  </div>
-                  <div className="card-inner rounded-lg p-2 text-center">
-                    <p className="font-mono font-bold text-raksha-green text-sm sm:text-base">{selectedShelter.capacity - selectedShelter.occupancy}</p>
-                    <p className="text-[10px] text-raksha-text-muted">Available</p>
-                  </div>
-                </div>
-
-                <div className="flex flex-wrap gap-1.5 mb-3">
-                  {selectedShelter.facilities.map(f => (
-                    <span key={f} className="flex items-center gap-1 text-[11px] text-raksha-text-secondary bg-raksha-card-light px-2 py-1 rounded-lg">
-                      <span>{FACILITY_ICONS[f]}</span> {f}
+          {aiRec && (
+            <div className="mt-4 p-3 bg-rs-surface border border-blue-800/50 rounded-lg animate-fade-in">
+              <div className="flex items-start gap-3">
+                <svg className="w-4 h-4 text-rs-blue mt-0.5 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9.663 17h4.673M12 3v1m6.364 1.636l-.707.707M21 12h-1M4 12H3m3.343-5.657l-.707-.707m2.828 9.9a5 5 0 117.072 0l-.548.547A3.374 3.374 0 0014 18.469V19a2 2 0 11-4 0v-.531c0-.895-.356-1.754-.988-2.386l-.548-.547z" />
+                </svg>
+                <div>
+                  <p className="font-semibold text-sm text-rs-text">{aiRec.shelter?.name || 'Best Match Shelter'}</p>
+                  {aiRec.shelter?.distance && <p className="text-xs text-rs-blue font-medium">{aiRec.shelter.distance} away</p>}
+                  <p className="text-xs text-rs-text-3 mt-1">{aiRec.shelter?.reason}</p>
+                  {aiRec.confidence > 0 && (
+                    <span className="text-xs text-rs-text-4 mt-1 inline-block">
+                      Confidence: {Math.round(aiRec.confidence * 100)}%
+                      {aiRec.confidence < 0.6 && ' — Demo data'}
                     </span>
-                  ))}
-                </div>
-
-                <p className="text-xs text-raksha-text-muted mb-3">📞 {selectedShelter.contact}</p>
-
-                <div className="flex flex-col sm:flex-row gap-2">
-                  <a href={`https://maps.google.com/?q=${selectedShelter.lat},${selectedShelter.lng}`}
-                    target="_blank" rel="noopener noreferrer"
-                    className="btn btn-primary flex-1 text-xs sm:text-sm no-underline min-h-[44px]">
-                    🗺️ Get Directions
-                  </a>
-                  <button onClick={() => handleCheckIn(selectedShelter)}
-                    className="btn btn-ghost flex-1 text-xs sm:text-sm border-raksha-green/30 text-raksha-green hover:bg-raksha-green/5 min-h-[44px]">
-                    ✓ Check In
-                  </button>
+                  )}
                 </div>
               </div>
+            </div>
+          )}
+        </div>
+
+        {/* Filters */}
+        <div className="flex gap-3 mb-4">
+          <select value={selectedState} onChange={(e) => setSelectedState(e.target.value)} className="select text-sm w-full sm:w-48">
+            {STATES.map((s) => <option key={s}>{s}</option>)}
+          </select>
+          <span className="text-sm text-rs-text-3 self-center whitespace-nowrap">
+            {loading ? '…' : `${shelters.length} shelter${shelters.length !== 1 ? 's' : ''} found`}
+          </span>
+        </div>
+
+        {/* Content */}
+        {view === 'map' ? (
+          <div className="card overflow-hidden" style={{ height: '65vh' }}>
+            {loading ? (
+              <div className="flex items-center justify-center h-full bg-rs-surface-2">
+                <div className="text-center">
+                  <svg className="w-6 h-6 animate-spin text-rs-blue mx-auto mb-2" fill="none" viewBox="0 0 24 24">
+                    <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"/>
+                    <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/>
+                  </svg>
+                  <p className="text-sm text-rs-text-3">Loading map…</p>
+                </div>
+              </div>
+            ) : (
+              <MapView
+                center={[userLat, userLng]}
+                zoom={12}
+                markers={mapMarkers}
+                userLocation={{ lat: userLat, lng: userLng }}
+              />
             )}
           </div>
-        </div>
+        ) : (
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {loading ? (
+              [1,2,3,4,5,6].map((i) => <div key={i} className="skeleton h-32 rounded-lg" />)
+            ) : error ? (
+              <div className="sm:col-span-2 lg:col-span-3 card p-8 text-center">
+                <p className="font-medium text-rs-text mb-1">Unable to load shelters</p>
+                <p className="text-sm text-rs-text-3 mb-3">{error}</p>
+                <button onClick={() => window.location.reload()} className="btn btn-secondary btn-sm">Retry</button>
+              </div>
+            ) : shelters.length === 0 ? (
+              <div className="sm:col-span-2 lg:col-span-3 card p-10">
+                <div className="empty-state">
+                  <div className="empty-state-icon">
+                    <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6" />
+                    </svg>
+                  </div>
+                  <p className="empty-state-title">No shelters found</p>
+                  <p className="empty-state-desc text-xs">Try using your GPS location or check a different area.</p>
+                </div>
+              </div>
+            ) : (
+              shelters.map((shelter, i) => (
+                <button key={shelter.id || i} onClick={() => setSelectedShelter(selectedShelter?.id === shelter.id ? null : shelter)}
+                  className={`text-left card p-4 transition-all ${selectedShelter?.id === shelter.id ? 'ring-2 ring-rs-blue' : 'hover:shadow-card-md'}`}>
+                  <div className="flex items-start gap-3">
+                    <div className="w-9 h-9 rounded-lg bg-blue-900/20 text-rs-blue flex items-center justify-center flex-shrink-0">
+                      <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6" />
+                      </svg>
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <p className="font-semibold text-sm text-rs-text truncate">{shelter.name}</p>
+                      <p className="text-xs text-rs-text-3 mt-0.5 truncate">{shelter.address || 'Address unavailable'}</p>
+                      <div className="flex flex-wrap gap-2 mt-2">
+                        {shelter.capacity && (
+                          <span className="pill text-[10px]">Capacity: {shelter.capacity}</span>
+                        )}
+                        {shelter.distance && (
+                          <span className="pill text-[10px] text-rs-blue">{shelter.distance}</span>
+                        )}
+                        {shelter.type && (
+                          <span className="pill text-[10px] capitalize">{shelter.type}</span>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Expanded details */}
+                  {selectedShelter?.id === shelter.id && (
+                    <div className="mt-3 pt-3 border-t border-rs-border animate-fade-in">
+                      {shelter.facilities?.length > 0 && (
+                        <div className="mb-2">
+                          <p className="text-xs font-semibold text-rs-text-3 mb-1">Facilities</p>
+                          <div className="flex flex-wrap gap-1">
+                            {shelter.facilities.map((f) => (
+                              <span key={f} className="pill text-[10px] capitalize">{f}</span>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                      {shelter.contact && (
+                        <a href={`tel:${shelter.contact}`}
+                          className="btn btn-secondary btn-sm w-full mt-2 no-underline">
+                          Call Shelter: {shelter.contact}
+                        </a>
+                      )}
+                    </div>
+                  )}
+                </button>
+              ))
+            )}
+          </div>
+        )}
       </div>
     </div>
   );

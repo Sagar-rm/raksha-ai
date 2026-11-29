@@ -1,240 +1,290 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
+import { useNavigate } from 'react-router-dom';
 import useAppStore from '../../store/useAppStore';
-
-const generateCode = () => Math.floor(100000 + Math.random() * 900000).toString();
-
-const MOCK_MEMBERS = [
-  { id: 'm1', name: 'Ramesh Sharma', status: 'safe', lastSeen: new Date(Date.now() - 900000).toISOString(), location: 'Guwahati City Center', lat: 26.14, lng: 91.74 },
-  { id: 'm2', name: 'Priya Sharma', status: 'safe', lastSeen: new Date(Date.now() - 1800000).toISOString(), location: 'Beltola, Guwahati', lat: 26.12, lng: 91.77 },
-  { id: 'm3', name: 'Arun Sharma', status: 'at-risk', lastSeen: new Date(Date.now() - 14400000).toISOString(), location: 'Last known: Paltan Bazar', lat: 26.18, lng: 91.75 },
-  { id: 'm4', name: 'Meena Devi', status: 'sos', lastSeen: new Date(Date.now() - 3600000).toISOString(), location: 'Uzanbazar ghat area', lat: 26.17, lng: 91.72 },
-];
-
-const MOCK_MESSAGES = [
-  { id: 1, sender: 'Ramesh Sharma', text: 'Everyone stay safe! Water level rising near Jalukbari bridge', time: new Date(Date.now() - 1800000).toISOString() },
-  { id: 2, sender: 'Priya Sharma', text: 'I am at home, 2nd floor. Staying put until rescue comes.', time: new Date(Date.now() - 900000).toISOString() },
-  { id: 3, sender: 'System 🤖', text: 'Ghost Alert: No update from Arun for 4+ hours during active disaster. Has anyone heard from them?', time: new Date(Date.now() - 300000).toISOString(), isSystem: true },
-];
+import {
+  createFamilyGroup,
+  joinFamilyGroup,
+  submitCheckIn,
+  fetchFamilyGroup,
+} from '../../services/familyService';
 
 const STATUS_CONFIG = {
-  safe: { label: 'Safe', color: '#00e5a0', icon: '✅' },
-  'at-risk': { label: 'At Risk', color: '#f5a623', icon: '⚠️' },
-  sos: { label: 'SOS', color: '#ff3b5c', icon: '🆘' },
+  safe:     { label: 'Safe',    cls: 'badge-safe',     dot: 'bg-green-500' },
+  'at-risk':{ label: 'At Risk', cls: 'badge-warning',  dot: 'bg-amber-400' },
+  sos:      { label: 'SOS',     cls: 'badge-critical', dot: 'bg-red-600 animate-pulse' },
+};
+
+const getTimeAgo = (iso) => {
+  if (!iso) return 'Never';
+  const diff = Math.floor((Date.now() - new Date(iso)) / 60000);
+  if (diff < 60) return `${diff}m ago`;
+  if (diff < 1440) return `${Math.floor(diff / 60)}h ago`;
+  return `${Math.floor(diff / 1440)}d ago`;
 };
 
 export default function Family() {
-  const [groupCode, setGroupCode] = useState('');
+  const navigate = useNavigate();
+  const user = useAppStore((s) => s.user);
+  const isAuthenticated = useAppStore((s) => s.isAuthenticated);
+  const isAuthLoading = useAppStore((s) => s.isAuthLoading);
+
+  const [view, setView] = useState('setup'); // 'setup' | 'group'
   const [joinCode, setJoinCode] = useState('');
   const [groupName, setGroupName] = useState('');
-  const [message, setMessage] = useState('');
-  const [messages, setMessages] = useState(MOCK_MESSAGES);
-  const [hasGroup, setHasGroup] = useState(false);
+  const [group, setGroup] = useState(null);
+  const [members, setMembers] = useState([]);
+  const [loading, setLoading] = useState(false);
+  const [creating, setCreating] = useState(false);
+  const [joining, setJoining] = useState(false);
+  const [_checkInStatus, setCheckInStatus] = useState(null);
+  const [consentGiven, setConsentGiven] = useState(false);
   const [checkedIn, setCheckedIn] = useState(false);
+  const [error, setError] = useState('');
+  const [successMsg, setSuccessMsg] = useState('');
 
-  const handleCreate = () => {
-    const code = generateCode();
-    setGroupCode(code);
-    setHasGroup(true);
+  useEffect(() => {
+    if (isAuthLoading) return;
+    if (!isAuthenticated) { navigate('/login'); return; }
+  }, [isAuthenticated, isAuthLoading, navigate]);
+
+  const showSuccess = (msg) => {
+    setSuccessMsg(msg);
+    setTimeout(() => setSuccessMsg(''), 4000);
   };
 
-  const handleJoin = () => {
-    if (joinCode.length === 6) {
-      setHasGroup(true);
+  const handleCreate = async (e) => {
+    e.preventDefault();
+    setError('');
+    setCreating(true);
+    try {
+      const data = await createFamilyGroup({ name: groupName || 'My Family' });
+      setGroup(data);
+      setMembers(data.members || []);
+      setView('group');
+      showSuccess(`Family group "${data.name}" created!`);
+    } catch (err) {
+      setError(err.response?.data?.detail || 'Failed to create group.');
+    } finally {
+      setCreating(false);
     }
   };
 
-  const sendMessage = () => {
-    if (!message.trim()) return;
-    setMessages([...messages, {
-      id: messages.length + 1,
-      sender: 'You',
-      text: message,
-      time: new Date().toISOString(),
-    }]);
-    setMessage('');
+  const handleJoin = async (e) => {
+    e.preventDefault();
+    if (joinCode.length !== 6) { setError('Enter a valid 6-character code.'); return; }
+    setError('');
+    setJoining(true);
+    try {
+      const data = await joinFamilyGroup({ code: joinCode, member_name: user?.name || 'Member' });
+      if (!data.already_member) {
+        const grp = await fetchFamilyGroup(data.group_id);
+        setGroup(grp);
+        setMembers(grp.members || []);
+      }
+      setView('group');
+      showSuccess('Joined family group successfully!');
+    } catch (err) {
+      setError(err.response?.data?.detail || 'Invalid group code. Please check and retry.');
+    } finally {
+      setJoining(false);
+    }
   };
 
-  const handleCheckIn = () => {
-    setCheckedIn(true);
-    setTimeout(() => setCheckedIn(false), 5000);
+  const handleCheckIn = async () => {
+    if (!group) return;
+    if (!consentGiven) { setError('Please consent to location sharing before checking in.'); return; }
+    const myMember = members.find((m) => m.user_id === user?.id);
+    if (!myMember) { setError('You are not a member of this group.'); return; }
+    setLoading(true);
+    try {
+      await submitCheckIn({ group_id: group.id, member_id: myMember.id, status: 'safe', share_location: consentGiven });
+      setCheckedIn(true);
+      setCheckInStatus('safe');
+      showSuccess('Check-in sent! Your family knows you are safe.');
+    } catch (err) {
+      setError(err.response?.data?.detail || 'Check-in failed. Please try again.');
+    } finally {
+      setLoading(false);
+    }
   };
 
-  const getTimeAgo = (iso) => {
-    const diff = Math.floor((Date.now() - new Date(iso)) / 60000);
-    if (diff < 60) return `${diff}m ago`;
-    if (diff < 1440) return `${Math.floor(diff / 60)}h ago`;
-    return `${Math.floor(diff / 1440)}d ago`;
-  };
-
-  if (!hasGroup) {
-    return (
-      <div className="min-h-[calc(100vh-64px)] bg-raksha-bg flex items-center justify-center p-4 overflow-x-hidden">
-        <div className="max-w-md w-full my-auto">
-          <div className="text-center mb-6">
-            <div className="text-4xl sm:text-5xl mb-2 sm:mb-3">👨‍👩‍👧‍👦</div>
-            <h1 className="font-rajdhani font-bold text-xl sm:text-2xl text-white mb-1.5">Family Safety Network</h1>
-            <p className="text-raksha-text-muted text-xs sm:text-sm">Track your family's safety during disasters in real-time</p>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div className="card border-raksha-blue/30 bg-raksha-blue/5 p-4 flex flex-col justify-between">
-              <div>
-                <p className="section-title mb-3">CREATE GROUP</p>
-                <input
-                  type="text"
-                  value={groupName}
-                  onChange={(e) => setGroupName(e.target.value)}
-                  placeholder="Group name (e.g. Sharma Family)"
-                  className="w-full bg-raksha-card-light border border-raksha-border rounded-lg px-3 py-2.5 text-xs sm:text-sm text-raksha-text placeholder-raksha-text-muted mb-3 focus:outline-none min-h-[44px]"
-                />
-              </div>
-              <button onClick={handleCreate} className="btn btn-primary w-full text-xs sm:text-sm py-2.5 min-h-[44px]">
-                + Create Group
-              </button>
-            </div>
-
-            <div className="card border-raksha-purple/30 bg-raksha-purple/5 p-4 flex flex-col justify-between">
-              <div>
-                <p className="section-title mb-3">JOIN GROUP</p>
-                <input
-                  type="text"
-                  value={joinCode}
-                  onChange={(e) => setJoinCode(e.target.value)}
-                  maxLength={6}
-                  placeholder="6-digit code"
-                  className="w-full bg-raksha-card-light border border-raksha-border rounded-lg px-3 py-2.5 text-xs sm:text-sm text-raksha-text placeholder-raksha-text-muted mb-3 focus:outline-none font-mono text-center text-base sm:text-lg tracking-widest min-h-[44px]"
-                />
-              </div>
-              <button onClick={handleJoin} className="btn btn-ai w-full text-xs sm:text-sm py-2.5 min-h-[44px]">
-                Join Family
-              </button>
-            </div>
-          </div>
-        </div>
-      </div>
-    );
-  }
+  if (isAuthLoading) return null;
 
   return (
-    <div className="min-h-screen bg-raksha-bg overflow-x-hidden">
-      <div className="max-w-6xl mx-auto px-4 py-6">
-
-        {/* Header */}
-        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 mb-6">
-          <div>
-            <h1 className="font-rajdhani font-bold text-2xl text-white">Family Safety Network</h1>
-            {groupCode && (
-              <div className="flex items-center gap-2 mt-1 flex-wrap">
-                <span className="text-xs text-raksha-text-muted">Group Code:</span>
-                <span className="font-mono font-bold text-raksha-blue text-base tracking-widest">{groupCode}</span>
-                <span className="text-xs text-raksha-text-muted hidden sm:inline">— Share with family to join</span>
-              </div>
-            )}
-          </div>
-          <button
-            onClick={handleCheckIn}
-            className={`btn text-xs sm:text-sm w-full sm:w-auto min-h-[44px] ${checkedIn ? 'btn-ghost border-raksha-green text-raksha-green' : 'btn-primary'}`}
-          >
-            {checkedIn ? '✓ Checked In!' : '✅ I Am Safe'}
-          </button>
+    <div className="page-container bg-rs-bg">
+      <div className="page-inner">
+        <div className="mb-6">
+          <h1 className="page-title">Family Safety</h1>
+          <p className="page-subtitle">Keep your family connected and informed during emergencies</p>
         </div>
 
-        {/* Ghost Member Alert */}
-        <div className="card border-raksha-amber/40 bg-raksha-amber/5 mb-4 p-3 sm:p-4 animate-fade-in">
-          <div className="flex flex-col sm:flex-row items-start sm:items-center gap-3">
-            <span className="text-xl sm:text-2xl flex-shrink-0">👻</span>
-            <div className="flex-1 min-w-0">
-              <p className="font-rajdhani font-bold text-raksha-amber text-xs sm:text-sm">Ghost Member Detected</p>
-              <p className="text-xs text-raksha-text-muted">
-                No update from <strong className="text-raksha-text">Arun Sharma</strong> for 4+ hours during active disaster. Has anyone heard from them?
-              </p>
-            </div>
-            <button className="btn btn-ghost text-xs py-1.5 px-3 border-raksha-amber/30 text-raksha-amber flex-shrink-0 self-stretch sm:self-auto min-h-[36px]">
-              Alert Group
+        {/* Success toast */}
+        {successMsg && (
+          <div className="alert-banner-success mb-4 animate-fade-in">
+            <svg className="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
+            </svg>
+            {successMsg}
+          </div>
+        )}
+
+        {/* Error */}
+        {error && (
+          <div className="alert-banner-critical mb-4 animate-fade-in">
+            <svg className="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+            </svg>
+            <span className="flex-1">{error}</span>
+            <button onClick={() => setError('')} className="text-red-500 hover:text-red-400">
+              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+              </svg>
             </button>
           </div>
-        </div>
+        )}
 
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+        {view === 'setup' ? (
+          <div className="max-w-2xl mx-auto space-y-4">
+            {/* Privacy notice */}
+            <div className="card p-5 border-blue-800/50 bg-blue-900/20">
+              <h3 className="text-xs font-bold uppercase tracking-wide text-rs-blue mb-2">Privacy & Location Sharing</h3>
+              <p className="text-sm text-rs-text-3">
+                Location sharing is <strong>opt-in and consent-based</strong>. Your location is only shared with your family group members when you actively check in. You can revoke access at any time.
+              </p>
+            </div>
 
-          {/* Member Cards */}
-          <div className="lg:col-span-7">
-            <p className="section-title mb-3">FAMILY MEMBERS ({MOCK_MEMBERS.length})</p>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              {MOCK_MEMBERS.map((member) => {
-                const st = STATUS_CONFIG[member.status];
-                return (
-                  <div key={member.id} className="card p-3 sm:p-4"
-                    style={{ borderColor: st.color + '30', background: st.color + '05' }}>
-                    <div className="flex items-start gap-3">
-                      {/* Avatar */}
-                      <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-full flex items-center justify-center text-base sm:text-lg font-bold flex-shrink-0"
-                        style={{ background: st.color + '20', border: `2px solid ${st.color}40` }}>
-                        {member.name.charAt(0)}
-                      </div>
-                      <div className="flex-1 min-w-0">
-                        <div className="flex items-center gap-1.5 mb-0.5">
-                          <p className="font-rajdhani font-bold text-raksha-text text-xs sm:text-sm truncate">{member.name}</p>
-                          <span className="text-xs flex-shrink-0">{st.icon}</span>
-                        </div>
-                        <span className="badge text-[9px] mb-1.5"
-                          style={{ background: st.color + '20', color: st.color, border: `1px solid ${st.color}40` }}>
-                          {st.label.toUpperCase()}
-                        </span>
-                        <p className="text-[10px] text-raksha-text-muted truncate">📍 {member.location}</p>
-                        <p className="text-[10px] font-mono text-raksha-text-muted mt-0.5">
-                          Last seen: {getTimeAgo(member.lastSeen)}
-                        </p>
-                      </div>
-                    </div>
-                    {member.status === 'at-risk' && (
-                      <div className="mt-2 pt-2 border-t border-raksha-border/50 flex gap-1.5">
-                        <button className="btn btn-danger flex-1 text-[10px] py-1 min-h-[32px]">🆘 Alert</button>
-                        <button className="btn btn-ghost flex-1 text-[10px] py-1 min-h-[32px]">📍 Track</button>
-                      </div>
+            <div className="grid sm:grid-cols-2 gap-4">
+              {/* Create group */}
+              <div className="card p-5">
+                <h2 className="font-rajdhani font-bold text-lg text-rs-text mb-1">Create a Group</h2>
+                <p className="text-sm text-rs-text-3 mb-4">Start a family safety group and invite members with a 6-digit code.</p>
+                <form onSubmit={handleCreate} className="space-y-3">
+                  <div>
+                    <label className="label" htmlFor="group-name">Group name</label>
+                    <input id="group-name" type="text" value={groupName} onChange={(e) => setGroupName(e.target.value)}
+                      placeholder="e.g. Sharma Family" className="input" />
+                  </div>
+                  <button type="submit" disabled={creating} className="btn btn-primary w-full">
+                    {creating ? 'Creating…' : 'Create Group'}
+                  </button>
+                </form>
+              </div>
+
+              {/* Join group */}
+              <div className="card p-5">
+                <h2 className="font-rajdhani font-bold text-lg text-rs-text mb-1">Join a Group</h2>
+                <p className="text-sm text-rs-text-3 mb-4">Enter the 6-digit code shared by your family group admin.</p>
+                <form onSubmit={handleJoin} className="space-y-3">
+                  <div>
+                    <label className="label" htmlFor="join-code">6-digit group code</label>
+                    <input id="join-code" type="text" value={joinCode} onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
+                      placeholder="ABC123" maxLength={6} className="input tracking-widest uppercase font-mono text-center" />
+                  </div>
+                  <button type="submit" disabled={joining || joinCode.length !== 6} className="btn btn-secondary w-full">
+                    {joining ? 'Joining…' : 'Join Group'}
+                  </button>
+                </form>
+              </div>
+            </div>
+          </div>
+        ) : (
+          <div className="max-w-2xl mx-auto space-y-4">
+            {/* Group header */}
+            <div className="card p-5">
+              <div className="flex items-center justify-between">
+                <div>
+                  <h2 className="font-rajdhani font-bold text-xl text-rs-text">{group?.name || 'My Family'}</h2>
+                  {group?.code && (
+                    <p className="text-xs text-rs-text-3 mt-1">
+                      Group code: <span className="font-mono font-bold text-rs-blue tracking-widest">{group.code}</span>
+                      <span className="text-rs-text-4 ml-2">· Share this with family members</span>
+                    </p>
+                  )}
+                </div>
+                <button onClick={() => setView('setup')} className="btn btn-ghost btn-sm">Leave</button>
+              </div>
+            </div>
+
+            {/* Check-in */}
+            <div className="card p-5">
+              <h3 className="section-title">Your Check-In</h3>
+              {checkedIn ? (
+                <div className="alert-banner-success">
+                  <svg className="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
+                  </svg>
+                  <span className="font-semibold">You are checked in as Safe.</span>
+                  <span className="text-emerald-400 ml-1">Your family has been notified.</span>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  <label className="flex items-start gap-3 cursor-pointer">
+                    <input type="checkbox" checked={consentGiven} onChange={(e) => setConsentGiven(e.target.checked)}
+                      className="w-4 h-4 mt-0.5 rounded border-rs-border text-rs-blue focus:ring-rs-blue" />
+                    <span className="text-sm text-rs-text-2">
+                      I consent to sharing my location with family group members for this check-in.
+                    </span>
+                  </label>
+                  <button onClick={handleCheckIn} disabled={loading || !consentGiven}
+                    className="btn btn-primary w-full">
+                    {loading ? (
+                      <svg className="w-4 h-4 animate-spin" fill="none" viewBox="0 0 24 24">
+                        <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"/>
+                        <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/>
+                      </svg>
+                    ) : (
+                      <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
+                      </svg>
                     )}
+                    I Am Safe — Check In
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {/* Members */}
+            <div className="card p-5">
+              <h3 className="section-title">Family Members ({members.length})</h3>
+              {members.length === 0 ? (
+                <div className="empty-state py-6">
+                  <div className="empty-state-icon">
+                    <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z" />
+                    </svg>
                   </div>
-                );
-              })}
+                  <p className="empty-state-title">No members yet</p>
+                  <p className="empty-state-desc text-xs">Share the group code with family members to get them to join.</p>
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  {members.map((member, i) => {
+                    const statusCfg = STATUS_CONFIG[member.status] || STATUS_CONFIG.safe;
+                    return (
+                      <div key={member.id || i} className="flex items-center gap-3 p-3 rounded-lg bg-rs-surface-2 border border-rs-border">
+                        <div className="w-8 h-8 rounded-full bg-rs-blue text-white flex items-center justify-center text-sm font-bold uppercase flex-shrink-0">
+                          {member.name?.[0] || 'M'}
+                        </div>
+                        <div className="flex-1 min-w-0">
+                          <p className="font-medium text-sm text-rs-text">{member.name || 'Member'}</p>
+                          <p className="text-xs text-rs-text-3">Last check-in: {getTimeAgo(member.last_checkin)}</p>
+                        </div>
+                        <span className={`badge ${statusCfg.cls}`}>{statusCfg.label}</span>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* Chat Notice */}
+            <div className="card p-4 border-amber-800/50 bg-amber-900/20">
+              <p className="text-xs text-amber-400">
+                <strong>Note:</strong> Family chat is device-local only and is not synced across devices or stored on the server. For reliable communication during emergencies, use phone calls or SMS.
+              </p>
             </div>
           </div>
-
-          {/* Group Chat */}
-          <div className="lg:col-span-5 flex flex-col">
-            <p className="section-title mb-3">GROUP CHAT</p>
-            <div className="card border-raksha-border flex-1 flex flex-col p-3" style={{ minHeight: '340px' }}>
-              {/* Messages */}
-              <div className="flex-1 overflow-y-auto space-y-2 mb-3 max-h-[280px] lg:max-h-[340px] pr-1">
-                {messages.map((msg) => (
-                  <div key={msg.id} className={`text-xs rounded-lg p-2.5 ${msg.isSystem ? 'bg-raksha-amber/10 border border-raksha-amber/20' : 'bg-raksha-card-light'}`}>
-                    <div className="flex items-center gap-1 mb-0.5">
-                      <span className="font-bold text-raksha-text" style={{ color: msg.isSystem ? '#f5a623' : undefined }}>
-                        {msg.sender}
-                      </span>
-                      <span className="text-raksha-text-muted text-[10px] font-mono ml-auto">
-                        {getTimeAgo(msg.time)}
-                      </span>
-                    </div>
-                    <p className="text-raksha-text-secondary leading-snug">{msg.text}</p>
-                  </div>
-                ))}
-              </div>
-
-              {/* Send */}
-              <div className="flex gap-2 border-t border-raksha-border pt-2.5">
-                <input
-                  type="text"
-                  value={message}
-                  onChange={(e) => setMessage(e.target.value)}
-                  onKeyDown={(e) => e.key === 'Enter' && sendMessage()}
-                  placeholder="Send update..."
-                  className="flex-1 bg-raksha-card-light border border-raksha-border rounded-lg px-2.5 py-2 text-xs text-raksha-text placeholder-raksha-text-muted focus:outline-none min-h-[40px]"
-                />
-                <button onClick={sendMessage} className="btn btn-primary px-3 py-2 text-xs min-h-[40px]">Send</button>
-              </div>
-            </div>
-          </div>
-        </div>
+        )}
       </div>
     </div>
   );

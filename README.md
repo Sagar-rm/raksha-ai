@@ -360,6 +360,23 @@ All endpoints are prefixed with `/api`. Interactive documentation is available a
 | `GET` | `/api/rescue/teams` | List available rescue teams |
 | `GET` | `/api/rescue/stats` | Get rescue operation statistics |
 
+### Auth Endpoints — `/api/auth`
+
+| Method | Endpoint | Description | Auth |
+|---|---|---|---|
+| `POST` | `/api/auth/register` | Register a citizen or responder account | None |
+| `POST` | `/api/auth/login` | Authenticate and receive a JWT access token | None |
+| `GET` | `/api/auth/me` | Get the authenticated user's profile | Bearer token |
+
+### Admin Endpoints — `/api/admin`
+
+| Method | Endpoint | Description | Auth |
+|---|---|---|---|
+| `GET` | `/api/admin/stats` | Operations dashboard statistics | Admin |
+| `GET` | `/api/admin/users` | List all users | Admin |
+| `PUT` | `/api/admin/users/{id}/role` | Update a user's role | Admin |
+| `GET` | `/api/admin/audit` | Audit log of sensitive actions | Admin |
+
 ### AI Endpoints — `/api/ai`
 
 | Method | Endpoint | Description |
@@ -448,12 +465,114 @@ The frontend uses **Zustand** (`src/store/useAppStore.js`) as the global state s
 
 | Model | Table | Purpose |
 |---|---|---|
-| `User` | `users` | Account management |
+| `User` | `users` | Account management (with hashed password, role) |
 | `SOSRequest` | `sos_requests` | Emergency SOS submissions |
 | `Alert` | `alerts` | Disaster alert records |
 | `FamilyGroup` | `family_groups` | Family safety groups |
 | `Shelter` | `shelters` | Registered shelter locations |
 | `RescueTeam` | `rescue_teams` | Rescue team registry |
+| `AuditLog` | `audit_logs` | Audit trail for sensitive operations |
+
+### Roles & Authorization
+
+| Role | Can |
+|---|---|
+| Citizen | Register, login, create/view own SOS, view public data |
+| Responder | All citizen actions + view SOS queue, acknowledge & assign SOS, update team status |
+| Admin | All responder actions + user/role management, audit logs, admin stats |
+
+
+---
+
+## 🔐 Security & Authentication
+
+- **Passwords** are hashed with bcrypt (via passlib) before storage.
+- **Authentication** uses JWT (HS256) access tokens issued by `/api/auth/login`.
+- **Authorization** is role-based: `citizen`, `responder`, `admin`. Protected endpoints require a valid Bearer token and the appropriate role.
+- **CORS** is restricted to configured origins (`ALLOWED_ORIGINS` / `FRONTEND_URL`), not wildcard.
+- **Audit logging**: sensitive actions (SOS create/acknowledge/assign/cancel, user register/login, role changes) are recorded in the `audit_logs` table with user, action, entity, and timestamp.
+- **Location/family data** is access-controlled: citizens can only view their own SOS and family group; responders/admins see operational data.
+- Secrets are read from environment variables only. Never commit `.env` or real API keys.
+
+## 🧪 Testing
+
+Backend tests use Python's `unittest` with FastAPI's `TestClient` against a temporary SQLite database (the existing `raksha_ai.db` is never modified).
+
+```bash
+cd backend
+source venv/bin/activate
+python -m unittest tests.test_api -v
+```
+
+Frontend:
+```bash
+cd frontend
+npm run build      # production build check
+npm run lint       # oxlint
+npm run dev        # dev server
+```
+
+## 🚀 Deployment
+
+### Backend
+Copy `backend/.env.example` to `backend/.env`, set a strong `SECRET_KEY`, and optionally `DATABASE_URL` (PostgreSQL) plus API keys.
+```bash
+cd backend
+source venv/bin/activate
+uvicorn main:app --host 0.0.0.0 --port 8000
+```
+
+### Frontend
+Copy `frontend/.env.example` to `frontend/.env` (set `VITE_API_URL`), then:
+```bash
+cd frontend
+npm install
+npm run build
+npm run preview   # or serve `dist/` behind a reverse proxy
+```
+
+### Docker
+A `Dockerfile` and `docker-compose.yml` are provided for containerised deployment:
+```bash
+docker compose up --build
+```
+The backend exposes `:8000` (API + `/docs`) and the frontend serves `:80` (proxies `/api` to the backend).
+
+### Production checklist
+- Run behind HTTPS.
+- Set a strong `SECRET_KEY` (never use the default in production).
+- Restrict `ALLOWED_ORIGINS` to your frontend domain.
+- Use PostgreSQL (`DATABASE_URL`) instead of SQLite for multi-instance deployments.
+- Keep `ENVIRONMENT=production`.
+
+
+## ⚠️ Known Limitations
+
+- External weather (OpenWeatherMap), earthquake (USGS), and Claude AI data are **optional** and fall back to demo/mock data when API keys are missing or calls fail. These are clearly marked as demo/unavailable in the UI.
+- The SQLite database is suitable for development/single-instance use; production should use PostgreSQL.
+- JWT access tokens are stateless (no server-side revocation list). Token expiry is controlled by `ACCESS_TOKEN_EXPIRE_MINUTES`.
+- SMS backup mode generates text locally; it does not integrate with a real SMS gateway.
+- VANI responses are AI-generated and may be inaccurate. A limitations banner advises verifying with official authorities.
+
+## 📊 Feature Status (LIVE / DEMO / UNAVAILABLE)
+
+| Feature | Status | Notes |
+|---|---|---|
+| Backend API | LIVE | FastAPI running on :8000 with SQLite/PostgreSQL |
+| User registration & login | LIVE | JWT auth, bcrypt hashing, role-based access |
+| SOS create / view status | LIVE | Real persistence, duplicate suppression, no fake dispatch claims |
+| Responder acknowledge & assign | LIVE | Role-protected, audit-logged |
+| Admin users / audit / stats | LIVE | Admin role required |
+| Shelters (from DB) | LIVE | `/api/evacuate/shelters` queries the database |
+| Rescue teams (from DB) | LIVE | Seeded teams, status updates |
+| Alerts | DEMO | In-memory/demo alerts (OpenWeatherMap alerts need API key) |
+| Risk map / weather | DEMO | Falls back to demo data without OpenWeatherMap key |
+| Earthquakes | LIVE/DEMO | USGS feed when reachable, else mock |
+| VANI AI | DEMO | Claude when key present, else guided demo responses; limitations banner shown |
+| Evacuation routes | DEMO | Illustrative route; does not claim safety without verified data |
+| Family Safety | PARTIAL | Group CRUD via API; chat is local/demo |
+| Offline mode | DEMO | Connectivity banner only; no real sync |
+| Notifications | UNAVAILABLE | No real SMS/push gateway integrated |
 
 ---
 
