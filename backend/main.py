@@ -8,27 +8,49 @@ import os
 from dotenv import load_dotenv
 from database import init_db
 from routes import risk, alerts, sos, evacuate, family, rescue, ai as ai_router, auth, admin, notifications
+from utils.security import SECRET_KEY
+from utils.rate_limiter import init_rate_limiters, close_rate_limiters
 
 load_dotenv()
 
-FRONTEND_URL = os.getenv("FRONTEND_URL", "http://localhost:5173")
-ALLOWED_ORIGINS = [o.strip() for o in os.getenv("ALLOWED_ORIGINS", FRONTEND_URL).split(",") if o.strip()]
-SECRET_KEY = os.getenv("SECRET_KEY", "dev-insecure-change-me")
+# Development origins that are actually used
+DEV_ORIGINS = [
+    "http://localhost:5173",
+    "http://localhost:5174",
+    "http://localhost:5175",
+    "http://127.0.0.1:5173",
+    "http://127.0.0.1:5174",
+    "http://127.0.0.1:5175",
+]
 
-if (not SECRET_KEY or SECRET_KEY == "dev-insecure-change-me") and os.getenv("ENVIRONMENT", "development") != "development":
-    raise RuntimeError("SECRET_KEY must be set to a strong value in non-development environments")
+FRONTEND_URL = os.getenv("FRONTEND_URL", "http://localhost:5173")
+# In development, always include known dev origins alongside configured ones
+configured_origins = [o.strip() for o in os.getenv("ALLOWED_ORIGINS", FRONTEND_URL).split(",") if o.strip()]
+if os.getenv("ENVIRONMENT", "development") == "development":
+    # Merge configured origins with known dev origins, preserving order and deduplicating
+    seen = set()
+    ALLOWED_ORIGINS = []
+    for origin in configured_origins + DEV_ORIGINS:
+        if origin not in seen:
+            seen.add(origin)
+            ALLOWED_ORIGINS.append(origin)
+else:
+    ALLOWED_ORIGINS = configured_origins
+
+# SECRET_KEY is validated in utils/security.py on import
+# No duplicate validation needed here
 
 bearer_scheme = HTTPBearer()
-SECRET_KEY = os.getenv("SECRET_KEY", "dev-insecure-change-me")
-
-if (not SECRET_KEY or SECRET_KEY == "dev-insecure-change-me") and os.getenv("ENVIRONMENT", "development") != "development":
-    raise RuntimeError("SECRET_KEY must be set to a strong value in non-development environments")
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     init_db()
+    # Initialize rate limiters
+    await init_rate_limiters()
     yield
+    # Cleanup
+    await close_rate_limiters()
 
 
 app = FastAPI(

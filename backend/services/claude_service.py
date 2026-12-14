@@ -144,11 +144,12 @@ Return ONLY JSON: {{"assignments": [{{"team": "<name>", "sos_cluster": "<descrip
     except Exception:
         return _mock_optimize()
 
-async def vani_respond(message: str, language: str, context: dict) -> str:
-    """VANI multilingual AI response using Claude."""
+async def vani_respond(message: str, language: str, context: dict) -> dict:
+    """VANI multilingual AI response using Claude.
+    Returns dict with 'response' and 'source' ('ai' or 'demo-fallback')."""
     client = get_client()
     if not client:
-        return _mock_vani_response(language)
+        return {"response": _mock_vani_response(language), "source": "demo-fallback"}
 
     lang_names = {
         "en": "English", "hi": "Hindi", "bn": "Bengali", "te": "Telugu",
@@ -180,9 +181,9 @@ IMPORTANT: Respond ONLY in {lang_name}, not English (unless language is English)
             max_tokens=300,
             messages=[{"role": "user", "content": prompt}],
         )
-        return msg.content[0].text.strip()
+        return {"response": msg.content[0].text.strip(), "source": "ai"}
     except Exception:
-        return _mock_vani_response(language)
+        return {"response": _mock_vani_response(language), "source": "demo-fallback"}
 
 # ---- Mock Fallbacks ----
 

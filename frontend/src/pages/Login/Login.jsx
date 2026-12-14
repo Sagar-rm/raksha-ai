@@ -1,10 +1,11 @@
-import { useState } from 'react';
-import { useNavigate, Link } from 'react-router-dom';
+import { useState, useEffect } from 'react';
+import { useNavigate, Link, useLocation } from 'react-router-dom';
 import useAppStore from '../../store/useAppStore';
 import { authService } from '../../services/authService';
 
 export default function Login() {
   const navigate = useNavigate();
+  const location = useLocation();
   const setUser = useAppStore((s) => s.setUser);
   const setAuthLoading = useAppStore((s) => s.setAuthLoading);
   const [email, setEmail] = useState('');
@@ -12,6 +13,14 @@ export default function Login() {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const [showPass, setShowPass] = useState(false);
+  const [pendingApproval, setPendingApproval] = useState(false);
+
+  useEffect(() => {
+    const state = location.state;
+    if (state?.pendingApproval) {
+      setPendingApproval(true);
+    }
+  }, [location]);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -54,6 +63,21 @@ export default function Login() {
         </div>
 
         <div className="card p-6">
+          {pendingApproval && (
+            <div className="alert-banner-warning mb-4 text-sm" role="alert">
+              <svg className="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+              </svg>
+              <div>
+                <p className="font-semibold">Responder account pending approval</p>
+                <p className="text-xs text-amber-300 mt-0.5">
+                  Your responder account has been created but requires administrator approval before you can sign in.
+                  Please contact an administrator or wait for approval.
+                </p>
+              </div>
+            </div>
+          )}
+
           {error && (
             <div className="alert-banner-critical mb-4 text-sm">
               <svg className="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">

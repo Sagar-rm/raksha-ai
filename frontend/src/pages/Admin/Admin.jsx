@@ -31,6 +31,9 @@ export default function Admin() {
   const isAuthenticated = useAppStore((s) => s.isAuthenticated);
   const isAuthLoading = useAppStore((s) => s.isAuthLoading);
 
+  // Development-only preview: allow inspecting the admin console without logging in.
+  const isPreview = import.meta.env.DEV && import.meta.env.VITE_DASHBOARD_PREVIEW === 'true';
+
   const [users, setUsers] = useState([]);
   const [audit, setAudit] = useState([]);
   const [stats, setStats] = useState({});
@@ -68,11 +71,14 @@ export default function Admin() {
   const SEVERITIES = ['low', 'moderate', 'high', 'critical'];
   const ALERT_STATUSES = ['active', 'expired', 'resolved'];
 
+  // Real-time polling for live admin updates (every 20 seconds)
   useEffect(() => {
     if (isAuthLoading) return;
-    if (!isAuthenticated || user?.role !== 'admin') { navigate('/dashboard'); return; }
+    if ((!isAuthenticated || user?.role !== 'admin') && !isPreview) { navigate('/dashboard'); return; }
     load();
-  }, [isAuthenticated, isAuthLoading, user, navigate]);
+    const interval = setInterval(load, 20000);
+    return () => clearInterval(interval);
+  }, [isAuthenticated, isAuthLoading, user, navigate, isPreview]);
 
   const showToast = (msg, type = 'info') => {
     setToast({ msg, type });
@@ -139,7 +145,10 @@ export default function Admin() {
         headers: authHeader(),
       });
       if (!res.ok) throw new Error('Approval failed');
+      const updatedUser = await res.json();
+      // Update both states for immediate UI feedback
       setPendingResponders((prev) => prev.filter((u) => u.id !== userId));
+      setUsers((prev) => prev.map((u) => u.id === userId ? updatedUser : u));
       showToast('Responder approved.', 'success');
     } catch (err) {
       showToast('Failed to approve responder.', 'error');
@@ -154,7 +163,10 @@ export default function Admin() {
         headers: authHeader(),
       });
       if (!res.ok) throw new Error('Rejection failed');
+      const updatedUser = await res.json();
+      // Update both states for immediate UI feedback
       setPendingResponders((prev) => prev.filter((u) => u.id !== userId));
+      setUsers((prev) => prev.map((u) => u.id === userId ? updatedUser : u));
       showToast('Responder rejected.', 'success');
     } catch (err) {
       showToast('Failed to reject responder.', 'error');
@@ -650,13 +662,14 @@ export default function Admin() {
                       <th>User</th>
                       <th>Contact</th>
                       <th>Role</th>
+                      <th>Approval</th>
                       <th>Change Role</th>
                     </tr>
                   </thead>
                   <tbody>
                     {filteredUsers.length === 0 ? (
                       <tr>
-                        <td colSpan={4} className="text-center py-8 text-rs-text-3">
+                        <td colSpan={5} className="text-center py-8 text-rs-text-3">
                           {users.length === 0 ? 'No users found — backend may be unavailable.' : 'No users match your search.'}
                         </td>
                       </tr>
@@ -674,6 +687,35 @@ export default function Admin() {
                           <td className="text-rs-text-3 text-xs">{u.email || u.phone || '—'}</td>
                           <td>
                             <span className={`badge ${ROLE_BADGE[u.role] || 'badge-neutral'} capitalize`}>{u.role}</span>
+                          </td>
+                          <td>
+                            {u.role === 'responder' ? (
+                              u.is_approved ? (
+                                <span className="badge badge-safe text-xs">Approved</span>
+                              ) : (
+                                <div className="flex items-center gap-2">
+                                  <span className="badge badge-warning text-xs">Pending</span>
+                                  <div className="flex gap-1">
+                                    <button
+                                      onClick={() => approveResponder(u.id)}
+                                      className="btn btn-xs bg-emerald-900/20 text-emerald-400 border border-emerald-800/50 hover:bg-emerald-800/30 px-2 py-1"
+                                      title="Approve responder"
+                                    >
+                                      Approve
+                                    </button>
+                                    <button
+                                      onClick={() => rejectResponder(u.id)}
+                                      className="btn btn-xs bg-red-900/20 text-red-400 border border-red-800/50 hover:bg-red-800/30 px-2 py-1"
+                                      title="Reject responder"
+                                    >
+                                      Reject
+                                    </button>
+                                  </div>
+                                </div>
+                              )
+                            ) : (
+                              <span className="text-rs-text-4 text-xs">—</span>
+                            )}
                           </td>
                           <td>
                             <select

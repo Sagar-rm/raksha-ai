@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import useAppStore from '../../store/useAppStore';
 import { fetchMySOS } from '../../services/sosService';
@@ -26,6 +26,10 @@ export default function Dashboard() {
   const user = useAppStore((s) => s.user);
   const isAuthenticated = useAppStore((s) => s.isAuthenticated);
   const isAuthLoading = useAppStore((s) => s.isAuthLoading);
+  const userLocation = useAppStore((s) => s.userLocation);
+
+  // Development-only preview: allow inspecting the dashboard without logging in.
+  const isPreview = import.meta.env.DEV && import.meta.env.VITE_DASHBOARD_PREVIEW === 'true';
   const activeAlerts = useAppStore((s) => s.activeAlerts);
   const jeevanScore = useAppStore((s) => s.jeevanScore);
   const backendStatus = useAppStore((s) => s.backendStatus);
@@ -33,22 +37,47 @@ export default function Dashboard() {
   const [mySOS, setMySOS] = useState([]);
   const [shelters, setShelters] = useState([]);
   const [sosLoading, setSosLoading] = useState(false);
+  const [locationError, setLocationError] = useState(null);
 
+  // Load data function
+  const loadData = useCallback(async () => {
+    setSosLoading(true);
+    setLocationError(null);
+    try {
+      // Use actual user location or fallback to default with warning
+      const lat = userLocation?.lat ?? 26.1445;
+      const lng = userLocation?.lng ?? 91.7362;
+      if (!userLocation?.lat || !userLocation?.lng) {
+        setLocationError('Using default location. Enable location access for accurate shelter data.');
+      }
+      const [sosData, shelterData] = await Promise.all([
+        fetchMySOS(),
+        fetchNearbyShelters(lat, lng)
+      ]);
+      setMySOS(sosData);
+      setShelters(shelterData);
+    } catch {
+      setMySOS([]);
+      setShelters([]);
+    } finally {
+      setSosLoading(false);
+    }
+  }, [userLocation]);
+
+  // Initial load
   useEffect(() => {
     if (isAuthLoading) return;
-    if (!isAuthenticated) { navigate('/login'); return; }
+    if (!isAuthenticated && !isPreview) { navigate('/login'); return; }
+    loadData();
+  }, [isAuthenticated, isAuthLoading, navigate, isPreview, loadData]);
 
-    // Load user's SOS and nearby shelters
-    setSosLoading(true);
-    fetchMySOS()
-      .then(setMySOS)
-      .catch(() => setMySOS([]))
-      .finally(() => setSosLoading(false));
-
-    fetchNearbyShelters(26.1445, 91.7362)
-      .then(setShelters)
-      .catch(() => setShelters([]));
-  }, [isAuthenticated, isAuthLoading, navigate]);
+  // Real-time polling for live citizen dashboard updates (every 20 seconds)
+  useEffect(() => {
+    if (isAuthLoading) return;
+    if (!isAuthenticated && !isPreview) return;
+    const interval = setInterval(loadData, 20000);
+    return () => clearInterval(interval);
+  }, [isAuthenticated, isAuthLoading, loadData, isPreview]);
 
   const activeSOS = mySOS.find((s) => s.status === 'active' || s.status === 'responding' || s.status === 'acknowledged');
   const criticalAlerts = activeAlerts.filter((a) => a.severity === 'critical');
@@ -93,6 +122,16 @@ export default function Dashboard() {
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
             </svg>
             <span>Showing sample data. Connect to backend for live information.</span>
+          </div>
+        )}
+
+        {/* Location warning */}
+        {locationError && (
+          <div className="alert-banner-warning mb-4">
+            <svg className="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+            </svg>
+            <span>{locationError}</span>
           </div>
         )}
 
@@ -226,7 +265,10 @@ export default function Dashboard() {
             {/* Safety Score */}
             {jeevanScore && (
               <div className="card p-5">
-                <h2 className="section-title">Safety Score</h2>
+                <div className="flex items-center justify-between mb-2">
+                  <h2 className="section-title mb-0">Safety Score</h2>
+                  <span className="badge bg-amber-900/30 text-amber-400 text-xs">Demo Data</span>
+                </div>
                 <div className="text-center py-2">
                   <div className="relative inline-flex items-center justify-center">
                     <svg className="w-20 h-20 -rotate-90" viewBox="0 0 36 36">
@@ -247,6 +289,7 @@ export default function Dashboard() {
                   </p>
                   <p className="text-xs text-rs-text-3 mt-1">{jeevanScore.location}</p>
                 </div>
+                <p className="text-[10px] text-rs-text-4 mt-2 text-center">Score is simulated. Connect live weather/risk models for real assessment.</p>
               </div>
             )}
 

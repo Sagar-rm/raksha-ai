@@ -15,6 +15,16 @@ export const joinFamilyGroup = async (data) => {
   return res.data;
 };
 
+export const leaveFamilyGroup = async (groupId) => {
+  const res = await api.post(`/api/family/group/${groupId}/leave`);
+  return res.data;
+};
+
+export const removeFamilyMember = async (groupId, memberId) => {
+  const res = await api.delete(`/api/family/group/${groupId}/member/${memberId}`);
+  return res.data;
+};
+
 export const submitCheckIn = async (data) => {
   const res = await api.post('/api/family/checkin', data);
   return res.data;

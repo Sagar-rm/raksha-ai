@@ -1,4 +1,4 @@
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, Navigate } from 'react-router-dom';
 import useAppStore from '../../store/useAppStore';
 import LoadingScreen from '../LoadingScreen/LoadingScreen';
 
@@ -28,19 +28,26 @@ function AccessDenied({ required }) {
 }
 
 export default function ProtectedRoute({ children, allowedRoles }) {
-  const navigate = useNavigate();
   const isAuthenticated = useAppStore((s) => s.isAuthenticated);
   const isAuthLoading = useAppStore((s) => s.isAuthLoading);
   const user = useAppStore((s) => s.user);
+
+  // Development-only preview: render protected dashboards without logging in.
+  // Disabled in production (import.meta.env.DEV is false), so real authentication
+  // and role restrictions are always enforced there.
+  const isPreview = import.meta.env.DEV && import.meta.env.VITE_DASHBOARD_PREVIEW === 'true';
 
   // Do not redirect while authentication is still being restored.
   if (isAuthLoading) {
     return <LoadingScreen />;
   }
 
+  if (isPreview) {
+    return children;
+  }
+
   if (!isAuthenticated) {
-    navigate('/login');
-    return null;
+    return <Navigate to="/login" replace />;
   }
 
   const role = user?.role;

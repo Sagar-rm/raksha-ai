@@ -26,7 +26,37 @@ export default function Vani() {
   const setLanguage = useAppStore((s) => s.setLanguage);
   const userLocation = useAppStore((s) => s.userLocation);
   const jeevanScore = useAppStore((s) => s.jeevanScore);
+  const activeAlerts = useAppStore((s) => s.activeAlerts);
   const messagesEndRef = useRef(null);
+
+  // Build dynamic context for VANI
+  const buildContext = () => {
+    const criticalAlerts = activeAlerts.filter((a) => a.severity === 'critical');
+    const activeDisaster = criticalAlerts.length > 0
+      ? criticalAlerts.map((a) => `${a.name} (${a.severity})`).join('; ')
+      : 'No critical alerts in your area';
+
+    const locationStr = userLocation?.city
+      ? `${userLocation.city} (${userLocation.lat.toFixed(4)}, ${userLocation.lng.toFixed(4)})`
+      : 'Location not available (enable GPS for accurate guidance)';
+
+    const riskScore = jeevanScore?.score;
+    const riskLevel = riskScore !== null
+      ? (riskScore >= 70 ? 'High' : riskScore >= 40 ? 'Moderate' : 'Low')
+      : 'Unknown (Jeevan Score not available)';
+
+    const nearestShelter = 'Use "Find nearest shelter" quick action for real-time data';
+
+    return {
+      location: locationStr,
+      riskScore: riskScore ?? null,
+      riskLevel,
+      nearestShelter,
+      activeDisaster,
+      hasLocation: !!userLocation?.lat && !!userLocation?.lng,
+      isDemoData: riskScore === null || !userLocation?.lat,
+    };
+  };
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -40,17 +70,14 @@ export default function Vani() {
     setLoading(true);
 
     try {
-      const result = await chatWithVani(text, language, {
-        location: userLocation?.city || 'Guwahati, Assam',
-        riskScore: jeevanScore?.score ?? 73,
-        nearestShelter: 'Kendriya Vidyalaya Shelter',
-        activeDisaster: 'Brahmaputra Basin Flooding',
-      });
+      const context = buildContext();
+      const result = await chatWithVani(text, language, context);
       const aiMsg = {
         id: Date.now() + 1,
         role: 'assistant',
         text: result.response,
         time: new Date().toISOString(),
+        source: result.source || 'unknown',
       };
       setMessages((prev) => [...prev, aiMsg]);
     } catch {
@@ -76,6 +103,8 @@ export default function Vani() {
     catch { return ''; }
   };
 
+  const context = buildContext();
+
   return (
     <div className="page-container bg-rs-bg">
       <div className="max-w-4xl mx-auto px-4 sm:px-6 py-6 h-[calc(100vh-64px)] flex flex-col">
@@ -99,6 +128,19 @@ export default function Vani() {
           </div>
         </div>
 
+        {/* Context status */}
+        {(context.isDemoData || !context.hasLocation) && (
+          <div className="alert-banner-warning mb-4 text-sm">
+            <svg className="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+            </svg>
+            <div className="flex-1">
+              {!context.hasLocation && <span>Location unavailable — responses may be less accurate. </span>}
+              {context.isDemoData && <span>Using demo data — Jeevan Score and alerts not live.</span>}
+            </div>
+          </div>
+        )}
+
         {/* Chat area */}
         <div className="card flex-1 flex flex-col overflow-hidden">
           {/* Messages */}
@@ -117,6 +159,16 @@ export default function Vani() {
                       : 'bg-rs-surface-2 text-rs-text-2 border border-rs-border rounded-bl-sm'
                   }`}>
                     {msg.text}
+                    {msg.role === 'assistant' && msg.source && msg.source !== 'unknown' && (
+                      <div className="flex items-center gap-1 mt-2 pt-2 border-t border-current/20">
+                        <span className="text-[10px] text-rs-text-4">Source:</span>
+                        <span className={`text-[10px] px-1.5 py-0.5 rounded ${
+                          msg.source.includes('demo') ? 'bg-amber-900/30 text-amber-400' : 'bg-emerald-900/30 text-emerald-400'
+                        }`}>
+                          {msg.source === 'demo-fallback' ? 'Demo Fallback' : msg.source}
+                        </span>
+                      </div>
+                    )}
                   </div>
                   <p className={`text-[10px] mt-1 ${msg.role === 'user' ? 'text-right' : 'text-left'} text-rs-text-4`}>
                     {formatTime(msg.time)}

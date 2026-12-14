@@ -3,6 +3,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 from pydantic import BaseModel, Field
 from typing import Optional, List
+from datetime import datetime, timezone
 import asyncio
 
 from database import get_db
@@ -77,6 +78,10 @@ class ProviderStatusOut(BaseModel):
     sms_available: bool
     push_provider: str
     push_available: bool
+
+
+class NotificationMarkRead(BaseModel):
+    notification_ids: List[int]
 
 
 def _iso(dt):
@@ -271,3 +276,53 @@ def admin_list_notifications(
         }
         for n in notifs
     ]
+
+
+@router.get("/unread-count")
+def get_unread_count(current_user = Depends(require_user), db: Session = Depends(get_db)):
+    """Get count of unread notifications for the current user."""
+    count = db.query(Notification).filter(
+        Notification.user_id == current_user.id,
+        Notification.read_at.is_(None),
+    ).count()
+    return {"unread_count": count}
+
+
+@router.put("/read")
+def mark_notifications_read(
+    data: NotificationMarkRead,
+    current_user = Depends(require_user),
+    db: Session = Depends(get_db),
+):
+    """Mark notifications as read."""
+    if not data.notification_ids:
+        return {"success": True, "updated": 0}
+
+    updated = db.query(Notification).filter(
+        Notification.user_id == current_user.id,
+        Notification.id.in_(data.notification_ids),
+        Notification.read_at.is_(None),
+    ).update(
+        {"read_at": datetime.now(timezone.utc)},
+        synchronize_session=False,
+    )
+    db.commit()
+    return {"success": True, "updated": updated}
+
+
+@router.delete("/{notification_id}")
+def delete_notification(
+    notification_id: int,
+    current_user = Depends(require_user),
+    db: Session = Depends(get_db),
+):
+    """Delete a notification."""
+    notif = db.query(Notification).filter(
+        Notification.id == notification_id,
+        Notification.user_id == current_user.id,
+    ).first()
+    if not notif:
+        raise HTTPException(status_code=404, detail="Notification not found")
+    db.delete(notif)
+    db.commit()
+    return {"success": True, "message": "Notification deleted"}

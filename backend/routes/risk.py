@@ -26,11 +26,14 @@ async def get_risk_score(lat: float = Query(...), lng: float = Query(...)):
         "weather": weather,
         "location": weather.get("location", ""),
         "lat": lat, "lng": lng,
+        "source": result.get("source", "claude-ai" if result.get("score") else "demo-fallback"),
     }
 
 @router.get("/map")
 async def get_risk_map():
-    """Return risk hexagons for the India map view."""
+    """Return risk hexagons for the India map view.
+    NOTE: This is simulated demo data. Replace with real risk model in production.
+    """
     hotspots = [
         {"lat": 26.14, "lng": 91.74, "risk": 85, "name": "Guwahati"},
         {"lat": 26.75, "lng": 94.20, "risk": 78, "name": "Jorhat"},
@@ -57,6 +60,7 @@ async def get_risk_map():
                 "risk": max(10, min(95, spot["risk"] + int((random.random() - 0.5) * 20))),
                 "name": f"{spot['name']} Zone {i+1}",
                 "color": _get_risk_color(spot["risk"]),
+                "source": "demo",
             })
     return hexagons
 

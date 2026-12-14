@@ -19,7 +19,13 @@ export default function Register() {
     setError('');
     setLoading(true);
     try {
-      const res = await authService.register({ name, email, phone, password, role });
+      const res = await authService.register({
+        name,
+        email,
+        phone: phone.trim() || null,
+        password,
+        role,
+      });
       setUser(res.user);
       if (role === 'responder') {
         // Responder accounts require admin approval before login

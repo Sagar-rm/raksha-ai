@@ -10,8 +10,8 @@ export const updateSOSLocation = async (id, data) => {
   return res.data;
 };
 
-export const resolveSOS = async (id) => {
-  const res = await api.put(`/api/sos/${id}/resolve`);
+export const cancelSOS = async (id) => {
+  const res = await api.put(`/api/sos/${id}/status`, { status: 'cancelled' });
   return res.data;
 };
 
@@ -30,17 +30,24 @@ export const fetchMySOS = async () => {
   return res.data;
 };
 
+export const fetchSOSTeam = async (id) => {
+  const res = await api.get(`/api/sos/${id}/team`);
+  return res.data;
+};
+
 export const acknowledgeSOS = async (id) => {
   const res = await api.put(`/api/sos/${id}/acknowledge`);
   return res.data;
 };
 
 export const assignSOS = async (id, teamId) => {
-  const res = await api.put(`/api/sos/${id}/assign`, null, { params: { team_id: teamId } });
+  const res = await api.put(`/api/sos/${id}/assign`, { team_id: teamId });
   return res.data;
 };
 
-export const updateSOSStatus = async (id, status) => {
-  const res = await api.put(`/api/sos/${id}/status`, null, { params: { status } });
+export const updateSOSStatus = async (id, status, failureReason) => {
+  const data = { status };
+  if (failureReason) data.failure_reason = failureReason;
+  const res = await api.put(`/api/sos/${id}/status`, data);
   return res.data;
 };

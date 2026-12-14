@@ -10,7 +10,20 @@ from passlib.context import CryptContext
 
 load_dotenv()
 
-SECRET_KEY = os.getenv("SECRET_KEY", "dev-insecure-change-me")
+# SECURITY: No default SECRET_KEY in production.
+# In development, a default is allowed for local usability but MUST be overridden via .env
+# In production (ENVIRONMENT != development), the application will fail to start if SECRET_KEY is missing or insecure.
+ENVIRONMENT = os.getenv("ENVIRONMENT", "development")
+SECRET_KEY = os.getenv("SECRET_KEY")
+
+if not SECRET_KEY or SECRET_KEY == "dev-insecure-change-me":
+    if ENVIRONMENT != "development":
+        raise RuntimeError("SECRET_KEY must be set to a strong value in non-development environments. Generate with: openssl rand -hex 32")
+    # Development fallback - explicitly marked as insecure
+    SECRET_KEY = "dev-insecure-change-me"
+    import warnings
+    warnings.warn("SECURITY WARNING: Using insecure default SECRET_KEY. Set SECRET_KEY in .env for production.", RuntimeWarning, stacklevel=2)
+
 ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE_MINUTES = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", "1440"))
 

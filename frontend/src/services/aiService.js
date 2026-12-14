@@ -63,10 +63,10 @@ export const optimizeTeams = async (sosRequests, teams) => {
   }
 };
 
-export const getEvacuationRoute = async (fromLat, fromLng, disasterType) => {
+export const getEvacuationRoute = async (fromLat, fromLng, disasterType, profile = 'foot') => {
   try {
     const res = await api.get('/api/evacuate/route', {
-      params: { from_lat: fromLat, from_lng: fromLng, disaster: disasterType },
+      params: { from_lat: fromLat, from_lng: fromLng, disaster: disasterType, profile },
     });
     return res.data;
   } catch {

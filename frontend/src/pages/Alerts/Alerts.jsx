@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { fetchAlerts, fetchAIReport } from '../../services/alertService';
 
 const SEVERITY_CONFIG = {
@@ -34,7 +34,7 @@ export default function Alerts() {
   const [severityFilter, setSeverityFilter] = useState('all');
   const [search, setSearch] = useState('');
 
-  useEffect(() => {
+  const loadAlerts = useCallback(() => {
     let mounted = true;
     setLoading(true);
     fetchAlerts({ include_inactive: 'false' })
@@ -43,6 +43,12 @@ export default function Alerts() {
       .finally(() => { if (mounted) setLoading(false); });
     return () => { mounted = false; };
   }, []);
+
+  useEffect(() => {
+    loadAlerts();
+    const interval = setInterval(loadAlerts, 30000);
+    return () => clearInterval(interval);
+  }, [loadAlerts]);
 
   const handleSelectAlert = async (alert) => {
     setSelectedAlert(alert);
@@ -75,6 +81,16 @@ export default function Alerts() {
           <h1 className="page-title">Alerts</h1>
           <p className="page-subtitle">Active disaster warnings and emergency alerts across India</p>
         </div>
+
+        {/* Demo data notice */}
+        {alerts.some(a => a.source === 'demo') && (
+          <div className="alert-banner-warning mb-4">
+            <svg className="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+            </svg>
+            <span>Some alerts are demo data (source: demo). Connect live alert sources for real-time warnings.</span>
+          </div>
+        )}
 
         {/* Filters */}
         <div className="card p-4 mb-4">
@@ -140,9 +156,14 @@ export default function Alerts() {
                           <span className={`badge flex-shrink-0 ${cfg.cls}`}>{alert.severity}</span>
                         </div>
                         <p className="text-xs text-rs-text-3">{alert.location}</p>
-                        <div className="flex items-center gap-3 mt-2">
+                        <div className="flex items-center gap-3 mt-2 flex-wrap">
                           <span className="pill text-[10px] capitalize">{alert.disaster_type}</span>
                           <span className="text-[11px] text-rs-text-4">{getTimeAgo(alert.onsetTime || alert.created_at)}</span>
+                          {alert.source && alert.source !== 'admin' && (
+                            <span className={`pill text-[10px] ${alert.source === 'demo' ? 'bg-amber-900/30 text-amber-400' : 'bg-blue-900/30 text-blue-400'}`}>
+                              Source: {alert.source}
+                            </span>
+                          )}
                         </div>
                       </div>
                     </div>
@@ -220,10 +241,15 @@ export default function Alerts() {
                     <div className="p-4 bg-blue-900/20 border border-blue-800/50 rounded-lg">
                       <p className="text-sm text-rs-text-2 leading-relaxed whitespace-pre-line">{aiReport.report}</p>
                       {aiReport.confidence > 0 && (
-                        <div className="flex items-center gap-2 mt-3 pt-3 border-t border-blue-200">
+                        <div className="flex items-center gap-2 mt-3 pt-3 border-t border-blue-200 flex-wrap">
                           <span className="text-xs text-blue-600 font-medium">Confidence: {Math.round(aiReport.confidence * 100)}%</span>
                           {aiReport.dataSources?.length > 0 && (
                             <span className="text-xs text-rs-text-4">· Sources: {aiReport.dataSources.join(', ')}</span>
+                          )}
+                          {aiReport.source && (
+                            <span className={`pill text-[10px] ${aiReport.source === 'demo-fallback' ? 'bg-amber-900/30 text-amber-400' : 'bg-emerald-900/30 text-emerald-400'}`}>
+                              {aiReport.source === 'demo-fallback' ? 'Demo Fallback' : 'AI Generated'}
+                            </span>
                           )}
                         </div>
                       )}

@@ -5,12 +5,14 @@ import { fetchNearbyShelters } from '../../services/shelterService';
 
 export default function Evacuate() {
   const [disasterType, setDisasterType] = useState('flood');
+  const [profile, setProfile] = useState('foot');
   const [route, setRoute] = useState(null);
   const [loading, setLoading] = useState(false);
   const [shelters, setShelters] = useState([]);
   const [userLat, setUserLat] = useState(26.1445);
   const [userLng, setUserLng] = useState(91.7362);
   const [locationLabel, setLocationLabel] = useState('Guwahati, Assam (default)');
+  const [_destinationShelter, setDestinationShelter] = useState(null);
 
   const DISASTER_OPTIONS = [
     { value: 'flood', label: 'Flood' },
@@ -18,6 +20,12 @@ export default function Evacuate() {
     { value: 'earthquake', label: 'Earthquake' },
     { value: 'heatwave', label: 'Heatwave' },
     { value: 'fire', label: 'Fire' },
+  ];
+
+  const PROFILE_OPTIONS = [
+    { value: 'foot', label: 'Walking' },
+    { value: 'driving', label: 'Driving' },
+    { value: 'cycling', label: 'Cycling' },
   ];
 
   useEffect(() => {
@@ -42,8 +50,11 @@ export default function Evacuate() {
   const handleFindRoute = async () => {
     setLoading(true);
     try {
-      const result = await getEvacuationRoute(userLat, userLng, disasterType);
+      const result = await getEvacuationRoute(userLat, userLng, disasterType, profile);
       setRoute(result);
+      if (result.destination) {
+        setDestinationShelter(result.destination);
+      }
     } finally {
       setLoading(false);
     }
@@ -102,6 +113,15 @@ export default function Evacuate() {
                   </div>
                 </div>
 
+                <div>
+                  <label className="label">Travel mode</label>
+                  <select value={profile} onChange={(e) => setProfile(e.target.value)} className="select">
+                    {PROFILE_OPTIONS.map((o) => (
+                      <option key={o.value} value={o.value}>{o.label}</option>
+                    ))}
+                  </select>
+                </div>
+
                 <button onClick={handleFindRoute} disabled={loading} className="btn btn-primary w-full">
                   {loading ? (
                     <span className="flex items-center gap-2">
@@ -119,19 +139,29 @@ export default function Evacuate() {
             {/* Route details */}
             {route && (
               <div className="card p-5 animate-fade-in">
-                <h2 className="section-title">Route Details</h2>
+                <div className="flex items-center justify-between mb-3">
+                  <h2 className="section-title mb-0">Route Details</h2>
+                  {route.source && route.source !== 'osrm' && (
+                    <span className="badge bg-amber-900/30 text-amber-400 text-xs">
+                      {route.source === 'fallback-straight-line' ? 'Estimated (Straight Line)' : 'Demo Fallback'}
+                    </span>
+                  )}
+                  {route.source === 'osrm' && (
+                    <span className="badge bg-emerald-900/30 text-emerald-400 text-xs">OSRM Routing</span>
+                  )}
+                </div>
                 <div className="grid grid-cols-2 gap-3">
                   <div className="p-3 bg-rs-surface-2 rounded-lg border border-rs-border text-center">
                     <p className="text-xs text-rs-text-3">Distance</p>
-                    <p className="font-rajdhani font-bold text-lg text-rs-text">{route.distance}</p>
+                    <p className="font-rajdhani font-bold text-lg text-rs-text">{route.distance_km ? `${route.distance_km} km` : route.distance}</p>
                   </div>
                   <div className="p-3 bg-rs-surface-2 rounded-lg border border-rs-border text-center">
                     <p className="text-xs text-rs-text-3">Walking Time</p>
-                    <p className="font-rajdhani font-bold text-lg text-rs-text">{route.walkingTime}</p>
+                    <p className="font-rajdhani font-bold text-lg text-rs-text">{route.walking_time_min ? `${route.walking_time_min} min` : route.walkingTime}</p>
                   </div>
                   <div className="p-3 bg-rs-surface-2 rounded-lg border border-rs-border text-center">
                     <p className="text-xs text-rs-text-3">By Vehicle</p>
-                    <p className="font-rajdhani font-bold text-lg text-rs-text">{route.vehicleTime}</p>
+                    <p className="font-rajdhani font-bold text-lg text-rs-text">{route.vehicle_time_min ? `${route.vehicle_time_min} min` : route.vehicleTime}</p>
                   </div>
                   <div className="p-3 bg-rs-surface-2 rounded-lg border border-rs-border text-center">
                     <p className="text-xs text-rs-text-3">Status</p>
@@ -141,17 +171,24 @@ export default function Evacuate() {
                   </div>
                 </div>
 
-                {route.crowdVerified > 0 && (
-                  <div className="mt-3 p-3 bg-emerald-900/20 border border-emerald-800/50 rounded-lg">
-                    <p className="text-xs text-emerald-400 font-medium">
-                      ✓ Verified by {route.crowdVerified} community members
-                    </p>
+                {route.destination && (
+                  <p className="mt-2 text-sm text-rs-text-2">
+                    Destination: <span className="font-medium">{route.destination}</span>
+                  </p>
+                )}
+
+                {route.warnings?.length > 0 && (
+                  <div className="mt-3 p-3 bg-amber-900/20 border border-amber-800/50 rounded-lg">
+                    <p className="text-xs font-semibold text-amber-400 mb-1">Warnings</p>
+                    <ul className="list-disc list-inside text-xs text-amber-300 space-y-0.5">
+                      {route.warnings.map((w, i) => <li key={i}>{w}</li>)}
+                    </ul>
                   </div>
                 )}
 
                 <button onClick={handleFindRoute}
                   className="btn btn-sm w-full mt-3 bg-amber-900/20 text-amber-400 border border-amber-800/50 hover:bg-amber-800/30 text-xs">
-                  Report Route Blocked — Find Alternative
+                  Recalculate Route
                 </button>
               </div>
             )}

@@ -1,14 +1,20 @@
 """SOS emergency request lifecycle routes."""
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 from pydantic import BaseModel, Field
-from typing import Optional, List
+from typing import Optional, List, Set
 from datetime import datetime, timezone
 import math
+import asyncio
+import json
+import uuid
 
 from database import get_db
 from dependencies import require_user, require_responder, require_admin, require_approved_responder
 from models.sos_request import SOSRequest
+from models.rescue_team import RescueTeam
+from models.responder_team import ResponderTeam
 from models.user import User
 from models.audit_log import AuditLog
 
@@ -37,6 +43,15 @@ class SOSStatusUpdate(BaseModel):
     failure_reason: Optional[str] = None
 
 
+class SOSClaim(BaseModel):
+    """Claim ownership of an SOS incident (atomic operation)."""
+    pass  # No additional fields needed; responder identity comes from auth
+
+
+class TeamAssignRequest(BaseModel):
+    team_id: int
+
+
 class SOSOut(BaseModel):
     id: str
     user_id: Optional[int] = None
@@ -45,9 +60,25 @@ class SOSOut(BaseModel):
     message: Optional[str] = None
     status: str
     assigned_team_id: Optional[int] = None
+    claimed_by: Optional[int] = None
+    claimed_at: Optional[str] = None
     created_at: str
     resolved_at: Optional[str] = None
     acknowledged_at: Optional[str] = None
+
+    class Config:
+        from_attributes = True
+
+
+class TeamOut(BaseModel):
+    id: int
+    name: str
+    agency: str
+    members: int
+    lat: Optional[float] = None
+    lng: Optional[float] = None
+    status: str
+    current_task: Optional[str] = None
 
     class Config:
         from_attributes = True
@@ -75,10 +106,40 @@ def _serialize(sos: SOSRequest) -> dict:
         "message": sos.message,
         "status": sos.status,
         "assigned_team_id": sos.assigned_team_id,
+        "claimed_by": getattr(sos, "claimed_by", None),
+        "claimed_at": sos.claimed_at.isoformat() if getattr(sos, "claimed_at", None) else None,
         "created_at": sos.created_at.isoformat() if sos.created_at else None,
         "resolved_at": sos.resolved_at.isoformat() if sos.resolved_at else None,
         "acknowledged_at": sos.acknowledged_at.isoformat() if getattr(sos, "acknowledged_at", None) else None,
     }
+
+
+def _get_responder_authorized_team_ids(responder_id: int, db: Session) -> List[int]:
+    """Get team IDs the responder is authorized to operate."""
+    return [rt.team_id for rt in db.query(ResponderTeam).filter(
+        ResponderTeam.responder_id == responder_id,
+        ResponderTeam.is_active == 1
+    ).all()]
+
+
+def _check_team_availability(team_id: int, db: Session) -> RescueTeam:
+    """Check if team exists and is available for assignment."""
+    team = db.query(RescueTeam).filter(RescueTeam.id == team_id).first()
+    if not team:
+        raise HTTPException(status_code=404, detail="Rescue team not found")
+    if team.status == "off-duty":
+        raise HTTPException(status_code=400, detail="Cannot assign off-duty team")
+    # Check if team is already assigned to an active/responding SOS
+    busy = db.query(SOSRequest).filter(
+        SOSRequest.assigned_team_id == team_id,
+        SOSRequest.status.in_(["active", "responding"])
+    ).first()
+    if busy:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Team already assigned to active SOS (sos-{busy.id})"
+        )
+    return team
 
 
 @router.post("", status_code=201)
@@ -126,6 +187,11 @@ async def create_sos(data: SOSCreate, current_user: User = Depends(require_user)
     db.refresh(sos)
 
     _audit(db, current_user, "sos_create", sos.id, f"lat={data.lat}, lng={data.lng}")
+    _notify_queue_event("sos_created", {
+        "type": "sos_created",
+        "sos": _serialize(sos),
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+    })
     return {
         "id": f"sos-{sos.id}",
         "status": "active",
@@ -174,6 +240,42 @@ def get_sos(
     return _serialize(sos)
 
 
+@router.get("/{sos_id}/team")
+def get_sos_team(
+    sos_id: int,
+    current_user: User = Depends(require_user),
+    db: Session = Depends(get_db),
+):
+    """Citizen: get assigned team details for their SOS.
+    Returns null if no team assigned yet.
+    """
+    sos = db.query(SOSRequest).filter(SOSRequest.id == sos_id).first()
+    if not sos:
+        raise HTTPException(status_code=404, detail="SOS not found")
+    # Citizens can only view their own SOS team details
+    if current_user.role == "citizen" and sos.user_id != current_user.id:
+        raise HTTPException(status_code=403, detail="Not authorized to view this SOS")
+    if not sos.assigned_team_id:
+        return {"assigned": False, "team": None, "message": "No rescue team assigned yet."}
+    team = db.query(RescueTeam).filter(RescueTeam.id == sos.assigned_team_id).first()
+    if not team:
+        return {"assigned": True, "team": None, "message": "Team assigned but details unavailable."}
+    return {
+        "assigned": True,
+        "team": {
+            "id": team.id,
+            "name": team.name,
+            "agency": team.agency,
+            "members": team.members,
+            "status": team.status,
+            "current_task": team.current_task,
+            # Only include location if team is actively responding
+            "lat": team.lat if team.status in ("active", "responding", "en-route") else None,
+            "lng": team.lng if team.status in ("active", "responding", "en-route") else None,
+        },
+    }
+
+
 @router.put("/{sos_id}/location")
 async def update_sos_location(
     sos_id: int,
@@ -190,7 +292,104 @@ async def update_sos_location(
     sos.lng = data.lng
     db.commit()
     _audit(db, current_user, "sos_location_update", sos_id, f"lat={data.lat}, lng={data.lng}")
+    _notify_sos_event(sos_id, {
+        "type": "location_update",
+        "sos_id": f"sos-{sos.id}",
+        "lat": sos.lat,
+        "lng": sos.lng,
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+    })
     return {"success": True}
+
+
+@router.put("/{sos_id}/claim")
+async def claim_sos(
+    sos_id: int,
+    current_user: User = Depends(require_approved_responder),
+    db: Session = Depends(get_db),
+):
+    """Atomically claim ownership of an SOS incident.
+
+    - Only one responder can claim an incident.
+    - Returns 409 if already claimed by another responder.
+    - Sets claimed_by and claimed_at; status becomes 'acknowledged'.
+    - Idempotent: if same responder claims again, returns current state.
+    """
+    # Use a transaction with row-level lock to prevent race conditions
+    sos = db.query(SOSRequest).with_for_update().filter(SOSRequest.id == sos_id).first()
+    if not sos:
+        raise HTTPException(status_code=404, detail="SOS not found")
+    
+    if sos.status == "resolved":
+        raise HTTPException(status_code=400, detail="SOS already resolved")
+    if sos.status == "cancelled":
+        raise HTTPException(status_code=400, detail="SOS was cancelled")
+    if sos.status == "failed":
+        raise HTTPException(status_code=400, detail="SOS marked as failed")
+    
+    # Check if already claimed
+    if sos.claimed_by is not None:
+        if sos.claimed_by == current_user.id:
+            # Idempotent: already claimed by this responder
+            return {
+                "success": True,
+                "status": sos.status,
+                "claimed_by": sos.claimed_by,
+                "claimed_at": sos.claimed_at.isoformat() if sos.claimed_at else None,
+                "message": "Incident already claimed by you.",
+            }
+        # Another responder has claimed it
+        claimant = db.query(User).filter(User.id == sos.claimed_by).first()
+        claimant_name = claimant.name if claimant else f"responder-{sos.claimed_by}"
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "message": "Incident already claimed by another responder",
+                "claimed_by": sos.claimed_by,
+                "claimed_by_name": claimant_name,
+                "claimed_at": sos.claimed_at.isoformat() if sos.claimed_at else None,
+                "current_status": sos.status,
+            }
+        )
+    
+    # Claim the incident
+    now = datetime.now(timezone.utc)
+    sos.claimed_by = current_user.id
+    sos.claimed_at = now
+    sos.status = "acknowledged"
+    sos.acknowledged_at = now
+    sos.acknowledged_by = current_user.id
+    db.commit()
+    
+    _audit(db, current_user, "sos_claim", sos_id, f"responder={current_user.id}")
+    
+    # Notify queue subscribers and per-SOS subscribers
+    _notify_queue_event("sos_claimed", {
+        "type": "sos_claimed",
+        "sos_id": f"sos-{sos.id}",
+        "claimed_by": current_user.id,
+        "claimed_by_name": current_user.name,
+        "claimed_at": now.isoformat(),
+        "status": sos.status,
+        "timestamp": now.isoformat(),
+    })
+    _notify_sos_event(sos_id, {
+        "type": "claimed",
+        "sos_id": f"sos-{sos.id}",
+        "claimed_by": current_user.id,
+        "claimed_by_name": current_user.name,
+        "claimed_at": now.isoformat(),
+        "status": sos.status,
+        "timestamp": now.isoformat(),
+    })
+    
+    return {
+        "success": True,
+        "status": sos.status,
+        "claimed_by": current_user.id,
+        "claimed_at": now.isoformat(),
+        "message": "Incident claimed and acknowledged.",
+    }
 
 
 @router.put("/{sos_id}/acknowledge")
@@ -199,7 +398,11 @@ async def acknowledge_sos(
     current_user: User = Depends(require_approved_responder),
     db: Session = Depends(get_db),
 ):
-    """Responder acknowledges an SOS request."""
+    """Responder acknowledges an SOS request (without claiming ownership).
+
+    Use /claim for atomic claim+acknowledge. This endpoint allows acknowledging
+    an already-claimed incident by the same responder.
+    """
     sos = db.query(SOSRequest).filter(SOSRequest.id == sos_id).first()
     if not sos:
         raise HTTPException(status_code=404, detail="SOS not found")
@@ -207,39 +410,129 @@ async def acknowledge_sos(
         raise HTTPException(status_code=400, detail="SOS already resolved")
     if sos.status == "cancelled":
         raise HTTPException(status_code=400, detail="SOS was cancelled")
-    sos.status = "responding"
-    sos.acknowledged_at = datetime.now(timezone.utc)
-    sos.acknowledged_by = current_user.id
+    if sos.status == "failed":
+        raise HTTPException(status_code=400, detail="SOS marked as failed")
+    
+    # If claimed by another responder, reject
+    if sos.claimed_by is not None and sos.claimed_by != current_user.id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Incident claimed by another responder"
+        )
+    
+    now = datetime.now(timezone.utc)
+    if sos.status == "active":
+        sos.status = "acknowledged"
+        sos.acknowledged_at = now
+        sos.acknowledged_by = current_user.id
+        if sos.claimed_by is None:
+            sos.claimed_by = current_user.id
+            sos.claimed_at = now
+    elif sos.status == "acknowledged":
+        # Already acknowledged, just update acknowledger if not set
+        if sos.acknowledged_by is None:
+            sos.acknowledged_by = current_user.id
+            sos.acknowledged_at = now
     db.commit()
+    
     _audit(db, current_user, "sos_acknowledge", sos_id, f"responder={current_user.id}")
-    return {"success": True, "status": "responding", "message": "Responder acknowledged the SOS."}
+    
+    _notify_queue_event("sos_acknowledged", {
+        "type": "sos_acknowledged",
+        "sos_id": f"sos-{sos.id}",
+        "acknowledged_by": current_user.id,
+        "acknowledged_by_name": current_user.name,
+        "status": sos.status,
+        "timestamp": now.isoformat(),
+    })
+    _notify_sos_event(sos_id, {
+        "type": "acknowledged",
+        "sos_id": f"sos-{sos.id}",
+        "acknowledged_by": current_user.id,
+        "acknowledged_by_name": current_user.name,
+        "status": sos.status,
+        "timestamp": now.isoformat(),
+    })
+    
+    return {"success": True, "status": sos.status, "message": "Responder acknowledged the SOS."}
 
 
 @router.put("/{sos_id}/assign")
 async def assign_sos(
     sos_id: int,
-    team_id: int = Query(..., description="Rescue team ID to assign"),
+    data: TeamAssignRequest,
     current_user: User = Depends(require_approved_responder),
     db: Session = Depends(get_db),
 ):
-    """Authorized responder assigns a rescue team to the incident."""
-    from models.rescue_team import RescueTeam
+    """Authorized responder assigns a rescue team to the incident.
+
+    - Responder must be authorized for the team.
+    - Team must be available (not off-duty, not already assigned).
+    - Incident must be claimed/acknowledged by this responder (or unclaimed).
+    """
     sos = db.query(SOSRequest).filter(SOSRequest.id == sos_id).first()
     if not sos:
         raise HTTPException(status_code=404, detail="SOS not found")
-    team = db.query(RescueTeam).filter(RescueTeam.id == team_id).first()
-    if not team:
-        raise HTTPException(status_code=404, detail="Rescue team not found")
-    sos.assigned_team_id = team_id
+    
+    # Check ownership: only claimant or unclaimed incidents can be assigned
+    if sos.claimed_by is not None and sos.claimed_by != current_user.id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Incident claimed by another responder; only claimant can assign team"
+        )
+    
+    # Verify team exists and is available
+    team = _check_team_availability(data.team_id, db)
+    
+    # Verify responder is authorized for this team
+    authorized_team_ids = _get_responder_authorized_team_ids(current_user.id, db)
+    if data.team_id not in authorized_team_ids and current_user.role != "admin":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Not authorized to assign this team"
+        )
+    
+    sos.assigned_team_id = data.team_id
     sos.status = "responding"
     sos.dispatched_at = datetime.now(timezone.utc)
     sos.dispatched_by = current_user.id
     db.commit()
-    _audit(db, current_user, "sos_assign", sos_id, f"team={team_id}, responder={current_user.id}")
+    
+    _audit(db, current_user, "sos_assign", sos_id, f"team={data.team_id}, responder={current_user.id}")
+    
+    # Emit team_assigned SSE event to citizen subscribers
+    _notify_sos_event(sos_id, {
+        "type": "team_assigned",
+        "sos_id": f"sos-{sos.id}",
+        "status": sos.status,
+        "assigned_team_id": sos.assigned_team_id,
+        "team": {
+            "id": team.id,
+            "name": team.name,
+            "agency": team.agency,
+            "members": team.members,
+            "status": team.status,
+        },
+        "dispatched_at": sos.dispatched_at.isoformat() if sos.dispatched_at else None,
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+    })
+    
+    # Also notify queue subscribers
+    _notify_queue_event("sos_assigned", {
+        "type": "sos_assigned",
+        "sos_id": f"sos-{sos.id}",
+        "assigned_team_id": data.team_id,
+        "team_name": team.name,
+        "dispatched_by": current_user.id,
+        "dispatched_by_name": current_user.name,
+        "dispatched_at": sos.dispatched_at.isoformat() if sos.dispatched_at else None,
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+    })
+    
     return {
         "success": True,
         "sos_id": f"sos-{sos.id}",
-        "team_id": team_id,
+        "team_id": data.team_id,
         "status": "responding",
         "message": f"Team {team.name} assigned. Dispatch recorded.",
         "note": "Dispatch occurred only because an authorized responder assigned a team.",
@@ -265,6 +558,12 @@ async def update_sos_status(
         sos.status = "cancelled"
         sos.resolved_at = datetime.now(timezone.utc)
     else:
+        # Responders can only update incidents they claimed (or unclaimed)
+        if sos.claimed_by is not None and sos.claimed_by != current_user.id and current_user.role != "admin":
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Incident claimed by another responder"
+            )
         sos.status = data.status
         if data.status == "resolved":
             sos.resolved_at = datetime.now(timezone.utc)
@@ -272,4 +571,200 @@ async def update_sos_status(
             sos.failure_reason = data.failure_reason
     db.commit()
     _audit(db, current_user, f"sos_{data.status}", sos_id, f"by={current_user.role}")
+    
+    # Emit event to subscribers
+    _notify_sos_event(sos_id, {
+        "type": "status_change",
+        "sos_id": f"sos-{sos.id}",
+        "status": sos.status,
+        "assigned_team_id": sos.assigned_team_id,
+        "acknowledged_at": sos.acknowledged_at.isoformat() if sos.acknowledged_at else None,
+        "resolved_at": sos.resolved_at.isoformat() if sos.resolved_at else None,
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+    })
+    
+    # Also notify queue
+    _notify_queue_event("sos_status_change", {
+        "type": "sos_status_change",
+        "sos_id": f"sos-{sos.id}",
+        "status": sos.status,
+        "updated_by": current_user.id,
+        "updated_by_name": current_user.name,
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+    })
+    
     return {"success": True, "status": sos.status, "message": f"SOS marked as {data.status}."}
+
+
+# ============================================================
+# SSE Event System
+# ============================================================
+
+# Per-SOS event queues (for citizen subscribers)
+_sos_event_queues: dict[int, list[asyncio.Queue]] = {}
+
+# Responder queue event subscribers (for incident queue updates)
+_queue_event_queues: list[asyncio.Queue] = []
+_queue_event_subscribers: Set[int] = set()  # Track responder IDs for debugging
+
+
+def _notify_sos_event(sos_id: int, event_data: dict):
+    """Notify all subscribers of a specific SOS event."""
+    if sos_id in _sos_event_queues:
+        for queue in _sos_event_queues[sos_id]:
+            try:
+                queue.put_nowait(event_data)
+            except asyncio.QueueFull:
+                pass
+
+
+def _notify_queue_event(event_type: str, event_data: dict):
+    """Notify all responder queue subscribers."""
+    for queue in _queue_event_queues:
+        try:
+            queue.put_nowait(event_data)
+        except asyncio.QueueFull:
+            pass
+
+
+# IMPORTANT: This route must be defined BEFORE /{sos_id}/events to avoid path conflict
+@router.get("/queue/events")
+async def responder_queue_events(
+    current_user: User = Depends(require_approved_responder),
+):
+    """Server-Sent Events endpoint for real-time incident queue updates (responder-only).
+
+    Provides a stream of events for:
+    - New SOS created (sos_created)
+    - SOS claimed (sos_claimed)
+    - SOS acknowledged (sos_acknowledged)
+    - Team assigned (sos_assigned)
+    - Status changes (sos_status_change)
+    - Team status updates (team_status_change)
+    """
+    from fastapi.responses import StreamingResponse
+    import json
+
+    # Create a queue for this connection
+    queue = asyncio.Queue(maxsize=200)
+    _queue_event_queues.append(queue)
+    _queue_event_subscribers.add(current_user.id)
+
+    async def event_generator():
+        try:
+            # Send initial queue state
+            db = next(get_db())
+            try:
+                sos_list = db.query(SOSRequest).filter(
+                    SOSRequest.status.in_(["active", "responding"])
+                ).order_by(SOSRequest.created_at.desc()).all()
+                initial_data = {
+                    "type": "queue_state",
+                    "incidents": [_serialize(s) for s in sos_list],
+                    "timestamp": datetime.now(timezone.utc).isoformat(),
+                }
+            finally:
+                db.close()
+            yield f"data: {json.dumps(initial_data)}\n\n"
+
+            # Send updates as they come
+            while True:
+                try:
+                    event = await asyncio.wait_for(queue.get(), timeout=30.0)
+                    yield f"data: {json.dumps(event)}\n\n"
+                except asyncio.TimeoutError:
+                    # Send heartbeat
+                    yield f"data: {json.dumps({'type': 'heartbeat', 'timestamp': datetime.now(timezone.utc).isoformat()})}\n\n"
+        except Exception:
+            pass
+        finally:
+            # Clean up queue
+            try:
+                _queue_event_queues.remove(queue)
+            except ValueError:
+                pass
+            _queue_event_subscribers.discard(current_user.id)
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
+@router.get("/{sos_id}/events")
+async def sos_events(
+    sos_id: int,
+    current_user: User = Depends(require_user),
+    db: Session = Depends(get_db),
+):
+    """Server-Sent Events endpoint for real-time SOS status updates (per-SOS).
+
+    Citizens can only subscribe to their own SOS events.
+    Responders/Admins can subscribe to any SOS.
+    """
+    from fastapi.responses import StreamingResponse
+    import json
+
+    sos = db.query(SOSRequest).filter(SOSRequest.id == sos_id).first()
+    if not sos:
+        raise HTTPException(status_code=404, detail="SOS not found")
+    # Citizens can only subscribe to their own SOS events
+    if current_user.role == "citizen" and sos.user_id != current_user.id:
+        raise HTTPException(status_code=403, detail="Not authorized")
+
+    # Create a queue for this connection
+    queue = asyncio.Queue(maxsize=100)
+    if sos_id not in _sos_event_queues:
+        _sos_event_queues[sos_id] = []
+    _sos_event_queues[sos_id].append(queue)
+
+    async def event_generator():
+        try:
+            # Send initial state
+            initial_data = {
+                "type": "state",
+                "sos_id": f"sos-{sos.id}",
+                "status": sos.status,
+                "assigned_team_id": sos.assigned_team_id,
+                "claimed_by": getattr(sos, "claimed_by", None),
+                "claimed_at": sos.claimed_at.isoformat() if getattr(sos, "claimed_at", None) else None,
+                "acknowledged_at": sos.acknowledged_at.isoformat() if sos.acknowledged_at else None,
+                "resolved_at": sos.resolved_at.isoformat() if sos.resolved_at else None,
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+            }
+            yield f"data: {json.dumps(initial_data)}\n\n"
+
+            # Send updates as they come
+            while True:
+                try:
+                    event = await asyncio.wait_for(queue.get(), timeout=30.0)
+                    yield f"data: {json.dumps(event)}\n\n"
+                except asyncio.TimeoutError:
+                    # Send heartbeat
+                    yield f"data: {json.dumps({'type': 'heartbeat', 'timestamp': datetime.now(timezone.utc).isoformat()})}\n\n"
+        except Exception:
+            pass
+        finally:
+            # Clean up queue
+            if sos_id in _sos_event_queues:
+                try:
+                    _sos_event_queues[sos_id].remove(queue)
+                except ValueError:
+                    pass
+                if not _sos_event_queues[sos_id]:
+                    del _sos_event_queues[sos_id]
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )

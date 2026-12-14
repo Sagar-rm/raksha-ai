@@ -32,4 +32,5 @@ class Notification(Base):
     provider_message_id = Column(String, nullable=True)
     error_message = Column(Text, nullable=True)
     sent_at = Column(DateTime, nullable=True)
+    read_at = Column(DateTime, nullable=True)
     created_at = Column(DateTime, server_default=func.now())

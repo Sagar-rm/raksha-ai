@@ -54,7 +54,7 @@ def _migrate_sqlite_users(db):
 
 
 def _migrate_sqlite_sos_requests(db):
-    """Add cancelled_at / failure columns if missing."""
+    """Add cancelled_at / failure / claim columns if missing."""
     additions = [
         ("cancelled_at", "DATETIME"),
         ("failure_reason", "VARCHAR"),
@@ -62,6 +62,8 @@ def _migrate_sqlite_sos_requests(db):
         ("acknowledged_by", "INTEGER"),
         ("dispatched_at", "DATETIME"),
         ("dispatched_by", "INTEGER"),
+        ("claimed_by", "INTEGER"),
+        ("claimed_at", "DATETIME"),
     ]
     for column, coltype in additions:
         if not _column_exists(db, "sos_requests", column):
@@ -83,6 +85,34 @@ def _migrate_sqlite_family_members(db):
     """Add location_sharing_consent column if missing."""
     if not _column_exists(db, "family_members", "location_sharing_consent"):
         db.execute(text("ALTER TABLE family_members ADD COLUMN location_sharing_consent INTEGER DEFAULT 0"))
+
+
+def _migrate_sqlite_notifications(db):
+    """Add read_at column if missing."""
+    if not _column_exists(db, "notifications", "read_at"):
+        db.execute(text("ALTER TABLE notifications ADD COLUMN read_at DATETIME"))
+
+
+def _migrate_sqlite_responder_teams(db):
+    """Create responder_teams association table if missing (idempotent)."""
+    if DATABASE_URL.startswith("sqlite"):
+        # Check if table exists
+        row = db.execute(text("SELECT 1 FROM sqlite_master WHERE type='table' AND name='responder_teams'")).fetchone()
+        if not row:
+            db.execute(text("""
+                CREATE TABLE responder_teams (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    responder_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    team_id INTEGER NOT NULL REFERENCES rescue_teams(id) ON DELETE CASCADE,
+                    assigned_by INTEGER REFERENCES users(id),
+                    assigned_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                    is_active INTEGER DEFAULT 1,
+                    UNIQUE(responder_id, team_id)
+                )
+            """))
+            db.execute(text("CREATE INDEX ix_responder_teams_responder_id ON responder_teams(responder_id)"))
+            db.execute(text("CREATE INDEX ix_responder_teams_team_id ON responder_teams(team_id)"))
+            db.commit()
 
 
 def _migrate_sqlite_users_approval(db):
@@ -113,7 +143,7 @@ def _seed_rescue_teams(db):
 
 
 def init_db():
-    from models import user, sos_request, alert, family_group, shelter, rescue_team, audit_log, notification
+    from models import user, sos_request, alert, family_group, shelter, rescue_team, responder_team, audit_log, notification
     Base.metadata.create_all(bind=engine)
     db = SessionLocal()
     try:
@@ -124,6 +154,8 @@ def init_db():
             _migrate_sqlite_sos_requests(db)
             _migrate_sqlite_alerts(db)
             _migrate_sqlite_family_members(db)
+            _migrate_sqlite_notifications(db)
+            _migrate_sqlite_responder_teams(db)
         _seed_rescue_teams(db)
         seed_shelters(db)
         seed_alerts(db)

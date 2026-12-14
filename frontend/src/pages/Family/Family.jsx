@@ -6,6 +6,8 @@ import {
   joinFamilyGroup,
   submitCheckIn,
   fetchFamilyGroup,
+  leaveFamilyGroup,
+  removeFamilyMember,
 } from '../../services/familyService';
 
 const STATUS_CONFIG = {
@@ -28,6 +30,9 @@ export default function Family() {
   const isAuthenticated = useAppStore((s) => s.isAuthenticated);
   const isAuthLoading = useAppStore((s) => s.isAuthLoading);
 
+  // Development-only preview: allow inspecting the family page without logging in.
+  const isPreview = import.meta.env.DEV && import.meta.env.VITE_DASHBOARD_PREVIEW === 'true';
+
   const [view, setView] = useState('setup'); // 'setup' | 'group'
   const [joinCode, setJoinCode] = useState('');
   const [groupName, setGroupName] = useState('');
@@ -44,8 +49,8 @@ export default function Family() {
 
   useEffect(() => {
     if (isAuthLoading) return;
-    if (!isAuthenticated) { navigate('/login'); return; }
-  }, [isAuthenticated, isAuthLoading, navigate]);
+    if (!isAuthenticated && !isPreview) { navigate('/login'); return; }
+  }, [isAuthenticated, isAuthLoading, navigate, isPreview]);
 
   const showSuccess = (msg) => {
     setSuccessMsg(msg);
@@ -71,11 +76,11 @@ export default function Family() {
 
   const handleJoin = async (e) => {
     e.preventDefault();
-    if (joinCode.length !== 6) { setError('Enter a valid 6-character code.'); return; }
+    if (joinCode.length !== 8) { setError('Enter a valid 8-character code.'); return; }
     setError('');
     setJoining(true);
     try {
-      const data = await joinFamilyGroup({ code: joinCode, member_name: user?.name || 'Member' });
+      const data = await joinFamilyGroup({ code: joinCode.toUpperCase(), member_name: user?.name || 'Member' });
       if (!data.already_member) {
         const grp = await fetchFamilyGroup(data.group_id);
         setGroup(grp);
@@ -103,6 +108,40 @@ export default function Family() {
       showSuccess('Check-in sent! Your family knows you are safe.');
     } catch (err) {
       setError(err.response?.data?.detail || 'Check-in failed. Please try again.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleLeaveGroup = async () => {
+    if (!group) return;
+    setLoading(true);
+    try {
+      await leaveFamilyGroup(group.id);
+      showSuccess('Left the group successfully');
+      setView('setup');
+      setGroup(null);
+      setMembers([]);
+    } catch (err) {
+      setError(err.response?.data?.detail || 'Failed to leave group.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleRemoveMember = async (memberId, memberName) => {
+    if (!group) return;
+    if (!confirm(`Remove ${memberName} from the group? This action cannot be undone.`)) return;
+    setLoading(true);
+    try {
+      await removeFamilyMember(group.id, memberId);
+      showSuccess(`${memberName} removed from group`);
+      // Refresh members
+      const grp = await fetchFamilyGroup(group.id);
+      setGroup(grp);
+      setMembers(grp.members || []);
+    } catch (err) {
+      setError(err.response?.data?.detail || 'Failed to remove member.');
     } finally {
       setLoading(false);
     }
@@ -194,14 +233,39 @@ export default function Family() {
               <div className="flex items-center justify-between">
                 <div>
                   <h2 className="font-rajdhani font-bold text-xl text-rs-text">{group?.name || 'My Family'}</h2>
-                  {group?.code && (
+                  {group?.join_code && (
                     <p className="text-xs text-rs-text-3 mt-1">
-                      Group code: <span className="font-mono font-bold text-rs-blue tracking-widest">{group.code}</span>
+                      Group code: <span className="font-mono font-bold text-rs-blue tracking-widest">{group.join_code}</span>
                       <span className="text-rs-text-4 ml-2">· Share this with family members</span>
                     </p>
                   )}
                 </div>
-                <button onClick={() => setView('setup')} className="btn btn-ghost btn-sm">Leave</button>
+                <div className="flex items-center gap-2">
+                  {group?.created_by === user?.id && members.length > 1 && (
+                    <button
+                      onClick={() => {
+                        if (confirm('Leave this group? Other members will remain. This action cannot be undone.')) {
+                          handleLeaveGroup();
+                        }
+                      }}
+                      className="btn btn-ghost btn-sm text-amber-400 hover:bg-amber-900/20"
+                    >
+                      Leave Group
+                    </button>
+                  )}
+                  {group?.created_by !== user?.id && (
+                    <button
+                      onClick={() => {
+                        if (confirm('Leave this group? This action cannot be undone.')) {
+                          handleLeaveGroup();
+                        }
+                      }}
+                      className="btn btn-ghost btn-sm"
+                    >
+                      Leave Group
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
 
@@ -260,16 +324,36 @@ export default function Family() {
                 <div className="space-y-2">
                   {members.map((member, i) => {
                     const statusCfg = STATUS_CONFIG[member.status] || STATUS_CONFIG.safe;
+                    const isSelf = member.user_id === user?.id;
+                    const isCreator = group?.created_by === user?.id;
                     return (
                       <div key={member.id || i} className="flex items-center gap-3 p-3 rounded-lg bg-rs-surface-2 border border-rs-border">
                         <div className="w-8 h-8 rounded-full bg-rs-blue text-white flex items-center justify-center text-sm font-bold uppercase flex-shrink-0">
                           {member.name?.[0] || 'M'}
                         </div>
                         <div className="flex-1 min-w-0">
-                          <p className="font-medium text-sm text-rs-text">{member.name || 'Member'}</p>
+                          <div className="flex items-center gap-2">
+                            <p className="font-medium text-sm text-rs-text">{member.name || 'Member'}</p>
+                            {isSelf && <span className="badge bg-blue-900/30 text-blue-400 text-[10px]">You</span>}
+                            {isCreator && member.user_id === group?.created_by && !isSelf && (
+                              <span className="badge bg-emerald-900/30 text-emerald-400 text-[10px]">Creator</span>
+                            )}
+                          </div>
                           <p className="text-xs text-rs-text-3">Last check-in: {getTimeAgo(member.last_checkin)}</p>
                         </div>
                         <span className={`badge ${statusCfg.cls}`}>{statusCfg.label}</span>
+                        {isCreator && !isSelf && (
+                          <button
+                            onClick={() => handleRemoveMember(member.id, member.name || 'Member')}
+                            disabled={loading}
+                            className="btn btn-ghost btn-sm text-red-400 hover:bg-red-900/20 px-2 py-1"
+                            title="Remove member"
+                          >
+                            <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+                            </svg>
+                          </button>
+                        )}
                       </div>
                     );
                   })}

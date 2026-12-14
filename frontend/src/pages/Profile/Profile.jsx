@@ -21,6 +21,9 @@ export default function Profile() {
   const logout = useAppStore((s) => s.logout);
   const backendStatus = useAppStore((s) => s.backendStatus);
 
+  // Development-only preview: allow inspecting the profile without logging in.
+  const isPreview = import.meta.env.DEV && import.meta.env.VITE_DASHBOARD_PREVIEW === 'true';
+
   const [prefs, setPrefs] = useState(null);
   const [loadingPrefs, setLoadingPrefs] = useState(true);
   const [savingKey, setSavingKey] = useState(null);
@@ -30,7 +33,7 @@ export default function Profile() {
 
   useEffect(() => {
     if (isAuthLoading) return;
-    if (!isAuthenticated) {
+    if (!isAuthenticated && !isPreview) {
       navigate('/login');
       return;
     }
@@ -67,7 +70,7 @@ export default function Profile() {
     return () => {
       mounted = false;
     };
-  }, [isAuthenticated, isAuthLoading, navigate]);
+  }, [isAuthenticated, isAuthLoading, navigate, isPreview]);
 
   const handleToggle = async (key) => {
     if (!prefs || savingKey) return;

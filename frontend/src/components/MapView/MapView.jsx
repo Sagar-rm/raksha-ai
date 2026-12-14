@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   MapContainer, TileLayer, CircleMarker, Popup,
   Polyline, Marker, useMap,
@@ -62,12 +62,18 @@ export default function MapView({
 }) {
   const mapRef = useRef(null);
 
-  // Dark basemap (CartoDB Dark Matter). Falls back gracefully if the tile
-  // provider is unavailable — the dark container background keeps the map usable.
-  const DARK_TILE = 'https://{s}.basemaps.cartocdn.com/rastertiles/dark_all/{z}/{x}/{y}{r}.png';
-  const DARK_ATTR = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>';
+  // Primary: OpenStreetMap Standard tiles (no API key required)
+  const OSM_TILE = 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png';
+  const OSM_ATTR = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors';
+  
+  // Fallback: CARTO Dark Matter (no API key required for reasonable usage)
+  const CARTO_TILE = 'https://{s}.basemaps.cartocdn.com/rastertiles/dark_all/{z}/{x}/{y}{r}.png';
+  const CARTO_ATTR = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>';
 
   const validCenter = isValidLatLng(center[0], center[1]) ? center : [22.5, 82.0];
+
+  // State to track tile layer fallback
+  const [useFallback, setUseFallback] = useState(false);
 
   return (
     <div className={`relative overflow-hidden rounded-lg border border-rs-border ${className}`} style={{ height }}>
@@ -85,8 +91,28 @@ export default function MapView({
         >
           <MapController center={validCenter} zoom={zoom} />
 
-          {/* Dark tile layer */}
-          <TileLayer url={DARK_TILE} attribution={DARK_ATTR} />
+          {/* Primary: OpenStreetMap Standard tiles */}
+          {!useFallback && (
+            <TileLayer
+              url={OSM_TILE}
+              attribution={OSM_ATTR}
+              onTileError={(e) => {
+                console.warn('OSM tile failed, falling back to CARTO Dark Matter:', e);
+                setUseFallback(true);
+              }}
+            />
+          )}
+          
+          {/* Fallback: CARTO Dark Matter */}
+          {useFallback && (
+            <TileLayer
+              url={CARTO_TILE}
+              attribution={CARTO_ATTR}
+              onTileError={(e) => {
+                console.error('CARTO fallback tile also failed:', e);
+              }}
+            />
+          )}
 
           {/* Risk Hexagons */}
           {showLayers.includes('risk') && hexagons.map((hex, i) => {

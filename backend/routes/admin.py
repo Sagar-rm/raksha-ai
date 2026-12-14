@@ -1,7 +1,7 @@
 """Admin routes: user & role management, audit logs, dashboard stats."""
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
-from pydantic import BaseModel
+from pydantic import BaseModel, field_serializer
 from typing import Optional, List
 from datetime import datetime, timezone
 
@@ -15,6 +15,19 @@ from models.alert import Alert
 router = APIRouter(prefix="/api/admin", tags=["Admin"])
 
 
+def _audit(db: Session, user: User, action: str, entity_type: str, entity_id: str, details: str):
+    db.add(AuditLog(
+        user_id=user.id if user else None,
+        user_role=user.role if user else None,
+        action=action,
+        entity_type=entity_type,
+        entity_id=entity_id,
+        details=details,
+        ip_address="admin",
+    ))
+    db.commit()
+
+
 class UserOut(BaseModel):
     id: int
     phone: Optional[str] = None
@@ -24,12 +37,16 @@ class UserOut(BaseModel):
     is_active: bool
     is_approved: bool
     approved_by: Optional[int] = None
-    approved_at: Optional[str] = None
+    approved_at: Optional[datetime] = None
     language: str
-    created_at: Optional[str] = None
+    created_at: Optional[datetime] = None
 
     class Config:
         from_attributes = True
+
+    @field_serializer('approved_at', 'created_at', when_used='json')
+    def serialize_dt(self, v: Optional[datetime], _info):
+        return v.isoformat() if v else None
 
 
 class RoleUpdate(BaseModel):
@@ -93,7 +110,8 @@ def approve_responder(
         db,
         current_user,
         "responder_approve",
-        user_id,
+        "user",
+        str(user_id),
         f"responder_id={user_id}, approver_id={current_user.id}",
     )
     return user
@@ -120,7 +138,8 @@ def reject_responder(
         db,
         current_user,
         "responder_reject",
-        user_id,
+        "user",
+        str(user_id),
         f"responder_id={user_id}, approver_id={current_user.id}",
     )
     return user

@@ -1,5 +1,5 @@
 """Family safety routes with authorization and consent-based location sharing."""
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 from pydantic import BaseModel, Field
 from typing import Optional, List
@@ -11,14 +11,18 @@ from models.family_group import FamilyGroup, FamilyMember
 from models.user import User
 from models.audit_log import AuditLog
 import random, string
+import secrets
 
 router = APIRouter(tags=["Family"])
 
 VALID_STATUSES = {"safe", "at-risk", "sos"}
 
+# Join code: 8 alphanumeric chars = 62^8 ≈ 218 trillion combinations
+JOIN_CODE_LENGTH = 8
+JOIN_CODE_ALPHABET = string.ascii_uppercase + string.digits
 
 def _gen_code():
-    return ''.join(random.choices(string.digits, k=6))
+    return ''.join(secrets.choice(JOIN_CODE_ALPHABET) for _ in range(JOIN_CODE_LENGTH))
 
 
 def _iso(dt):
@@ -222,3 +226,73 @@ def checkin(data: CheckIn, current_user: User = Depends(require_user), db: Sessi
     db.commit()
     _audit(db, current_user, "family_checkin", data.member_id, f"status={data.status}, location_shared={bool(data.location_sharing_consent)}")
     return {"success": True, "status": data.status, "location_shared": bool(member.location_sharing_consent and member.lat is not None)}
+
+
+@router.post("/group/{group_id}/leave")
+def leave_group(group_id: int, current_user: User = Depends(require_user), db: Session = Depends(get_db)):
+    """Leave a family group. Creator cannot leave if they are the only admin; they must delete the group."""
+    group = _get_group_or_404(db, group_id)
+    member = db.query(FamilyMember).filter(
+        FamilyMember.group_id == group_id,
+        FamilyMember.user_id == current_user.id,
+    ).first()
+    if not member:
+        raise HTTPException(status_code=404, detail="You are not a member of this group")
+
+    # Check if user is the group creator
+    is_creator = group.created_by == current_user.id
+
+    if is_creator:
+        # Count other members
+        other_members = db.query(FamilyMember).filter(
+            FamilyMember.group_id == group_id,
+            FamilyMember.user_id != current_user.id,
+        ).count()
+        if other_members > 0:
+            raise HTTPException(
+                status_code=400,
+                detail="As the group creator, you cannot leave while other members remain. Transfer ownership or remove all members first."
+            )
+        # Creator is the only member - delete the group entirely
+        db.query(FamilyMember).filter(FamilyMember.group_id == group_id).delete()
+        db.delete(group)
+        db.commit()
+        _audit(db, current_user, "family_group_delete", group_id, "creator left and deleted group")
+        return {"success": True, "message": "Group deleted (you were the only member)"}
+    else:
+        # Regular member leaves
+        db.delete(member)
+        db.commit()
+        _audit(db, current_user, "family_group_leave", group_id, f"member={member.id}")
+        return {"success": True, "message": "Left the group successfully"}
+
+
+@router.delete("/group/{group_id}/member/{member_id}")
+def remove_member(
+    group_id: int,
+    member_id: int,
+    current_user: User = Depends(require_user),
+    db: Session = Depends(get_db),
+):
+    """Remove a member from the group. Only the group creator can remove other members."""
+    group = _get_group_or_404(db, group_id)
+
+    # Only creator can remove members
+    if group.created_by != current_user.id:
+        raise HTTPException(status_code=403, detail="Only the group creator can remove members")
+
+    member = db.query(FamilyMember).filter(
+        FamilyMember.id == member_id,
+        FamilyMember.group_id == group_id,
+    ).first()
+    if not member:
+        raise HTTPException(status_code=404, detail="Member not found in this group")
+
+    # Cannot remove yourself (use leave endpoint)
+    if member.user_id == current_user.id:
+        raise HTTPException(status_code=400, detail="Use the leave endpoint to remove yourself")
+
+    db.delete(member)
+    db.commit()
+    _audit(db, current_user, "family_member_remove", group_id, f"removed_member={member_id}")
+    return {"success": True, "message": "Member removed from group"}

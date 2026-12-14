@@ -24,12 +24,14 @@ class RecommendRequest(BaseModel):
 @router.post("/vani")
 async def vani_chat(request: VaniRequest):
     """VANI multilingual AI assistant powered by Claude."""
-    response = await vani_respond(request.message, request.language, request.context or {})
+    result = await vani_respond(request.message, request.language, request.context or {})
+    # result is a dict with 'response' and 'source' ('ai' or 'demo-fallback')
     return {
-        "response": response,
+        "response": result.get("response", ""),
         "language": request.language,
         "timestamp": __import__("datetime").datetime.now().isoformat(),
-        "powered_by": "Claude AI via ASTRA Engine",
+        "source": result.get("source", "unknown"),
+        "powered_by": "Claude AI via ASTRA Engine" if result.get("source") == "ai" else "Demo Fallback (No API Key)",
     }
 
 @router.post("/recommend")
