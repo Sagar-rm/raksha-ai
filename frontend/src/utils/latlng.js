@@ -1,5 +1,5 @@
 export const isValidLatLng = (lat, lng) => {
-  if (lat == null || lng == null) return false;
+  if ([lat, lng].some(v => !['number', 'string'].includes(typeof v) || !String(v).trim())) return false;
   const nLat = Number(lat);
   const nLng = Number(lng);
   return Number.isFinite(nLat) && Number.isFinite(nLng)

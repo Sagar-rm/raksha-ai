@@ -1,3 +1,4 @@
+import { useLanguageCatalog, useTranslation } from './hooks/useTranslation';
 import { Routes, Route, Link } from 'react-router-dom';
 import { useEffect, useState } from 'react';
 import useAppStore from './store/useAppStore';
@@ -21,8 +22,12 @@ import Admin from './pages/Admin/Admin';
 import Login from './pages/Login/Login';
 import Register from './pages/Register/Register';
 import Profile from './pages/Profile/Profile';
+import { getApiBase } from './utils/apiBase';
+import { isRTL } from './constants/languages';
+import { useDashboardSync } from './hooks/useUpdates';
 
 function NotFound() {
+  const tr = useTranslation();
   return (
     <div className="page-container bg-rs-bg flex items-center justify-center p-4">
       <div className="text-center max-w-md">
@@ -31,13 +36,13 @@ function NotFound() {
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9.172 16.172a4 4 0 015.656 0M9 10h.01M15 10h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
           </svg>
         </div>
-        <h1 className="font-rajdhani font-bold text-2xl text-rs-text mb-2">Page Not Found</h1>
+        <h1 className="font-rajdhani font-bold text-2xl text-rs-text mb-2">{tr('ui.pageNotFound')}</h1>
         <p className="text-sm text-rs-text-3 mb-6">
-          The page you're looking for doesn't exist or has been moved.
+          {tr('ui.thePageYouReLookingForDoesn')}
         </p>
         <div className="flex flex-col sm:flex-row items-center justify-center gap-3">
-          <Link to="/" className="btn btn-primary no-underline">Go Home</Link>
-          <Link to="/dashboard" className="btn btn-secondary no-underline">Dashboard</Link>
+          <Link to="/" className="btn btn-primary no-underline">{tr('ui.goHome')}</Link>
+          <Link to="/dashboard" className="btn btn-secondary no-underline">{tr('core.dashboard')}</Link>
         </div>
       </div>
     </div>
@@ -46,18 +51,25 @@ function NotFound() {
 
 function App() {
   const [loading, setLoading] = useState(true);
-  const seedDemoData = useAppStore((s) => s.seedDemoData);
+  useDashboardSync();
   const setIsOnline = useAppStore((s) => s.setIsOnline);
   const setAuthLoading = useAppStore((s) => s.setAuthLoading);
   const setBackendStatus = useAppStore((s) => s.setBackendStatus);
   const initAuth = useAppStore((s) => s.initAuth);
-  const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000';
+  const API_URL = getApiBase();
+
+  // Apply RTL direction for Urdu, Sindhi, Kashmiri and any other RTL language.
+  const language = useAppStore((s) => s.language);
+  useLanguageCatalog(language);
+  useEffect(() => {
+    document.documentElement.dir = isRTL(language) ? 'rtl' : 'ltr';
+    document.documentElement.lang = language;
+  }, [language]);
 
   useEffect(() => {
     let mounted = true;
     const init = async () => {
       try {
-        seedDemoData();
         await initAuth();
         try {
           const res = await fetch(`${API_URL}/health`, { signal: AbortSignal.timeout(3000) });
@@ -67,7 +79,7 @@ function App() {
           if (mounted) setBackendStatus('offline');
         }
       } catch {
-        // auth init fails gracefully; app still works in demo mode
+        // auth init fails gracefully
       } finally {
         if (mounted) {
           setLoading(false);
@@ -93,7 +105,7 @@ function App() {
       window.removeEventListener('offline', handleOffline);
       clearTimeout(timer);
     };
-  }, [seedDemoData, initAuth, setAuthLoading, setBackendStatus, setIsOnline, API_URL]);
+  }, [initAuth, setAuthLoading, setBackendStatus, setIsOnline, API_URL]);
 
   if (loading) return <LoadingScreen />;
 

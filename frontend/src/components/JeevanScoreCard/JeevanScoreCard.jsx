@@ -1,7 +1,10 @@
+import { useTranslation } from '../../hooks/useTranslation';
 import { useEffect, useState } from 'react';
 import { getRiskLevel } from '../../utils/riskCalculator';
+import { formatAbsoluteTime } from '../../utils/timestamp';
 
 export default function JeevanScoreCard({ score, location = '', updatedAt, showAstra = true }) {
+  const tr = useTranslation();
   const [displayScore, setDisplayScore] = useState(0);
   const level = getRiskLevel(score || 0);
 
@@ -33,7 +36,7 @@ export default function JeevanScoreCard({ score, location = '', updatedAt, showA
   }
 
   const percentage = Math.min(100, score);
-  const now = updatedAt ? new Date(updatedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
+  const now = updatedAt ? formatAbsoluteTime(updatedAt, { hour: '2-digit', minute: '2-digit' }) : '';
 
   return (
     <div
@@ -54,7 +57,7 @@ export default function JeevanScoreCard({ score, location = '', updatedAt, showA
         {/* Header */}
         <div className="flex items-center justify-between mb-3">
           <div>
-            <p className="section-title mb-0">JEEVAN SCORE</p>
+            <p className="section-title mb-0">{tr('ui.jeevanScore')}</p>
             {location && <p className="text-xs text-rs-text-3 mt-0.5 truncate">📍 {location}</p>}
           </div>
           {showAstra && (
@@ -73,7 +76,7 @@ export default function JeevanScoreCard({ score, location = '', updatedAt, showA
           <div className="flex flex-col pb-1">
             <span className="text-sm text-rs-text-3 font-mono">/100</span>
             <span className="font-semibold text-sm tracking-wide" style={{ color: level.color }}>
-              {level.label}
+              {tr(level.label)}
             </span>
           </div>
         </div>
@@ -92,8 +95,8 @@ export default function JeevanScoreCard({ score, location = '', updatedAt, showA
 
         {/* Description + time */}
         <div className="flex items-center justify-between">
-          <p className="text-[10px] text-rs-text-3">{level.description}</p>
-          {now && <p className="text-[10px] font-mono text-rs-text-3">Updated {now}</p>}
+          <p className="text-[10px] text-rs-text-3">{tr(level.description)}</p>
+          {now && <p className="text-[10px] font-mono text-rs-text-3">{tr('ui.updated')} {now}</p>}
         </div>
       </div>
     </div>

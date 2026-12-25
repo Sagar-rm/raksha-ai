@@ -1,36 +1,54 @@
 import { api } from './api';
 
+/**
+ * Fetch live weather (current + hourly + daily forecasts) for a validated
+ * location from the Raksha backend, which proxies the Open-Meteo Forecast API.
+ * Errors propagate so callers can show an honest error state.
+ */
 export const fetchWeather = async (lat, lng) => {
-  try {
-    const res = await api.get('/api/risk/score', { params: { lat, lng }, timeout: 10000 });
-    return res.data;
-  } catch {
-    return {
-      score: 73,
-      temperature: 32,
-      humidity: 78,
-      windSpeed: 15,
-      rainfall: 45,
-      description: 'Heavy rainfall expected in next 12 hours',
-      source: 'demo-fallback',
-    };
+  if (lat == null || lng == null) {
+    throw new Error('Latitude and longitude are required');
   }
+  const nLat = Number(lat);
+  const nLng = Number(lng);
+  if (!Number.isFinite(nLat) || !Number.isFinite(nLng) ||
+      nLat < -90 || nLat > 90 || nLng < -180 || nLng > 180) {
+    throw new Error('Invalid latitude or longitude');
+  }
+  const res = await api.get('/api/risk/weather', {
+    params: { lat: nLat, lng: nLng },
+    timeout: 30000,
+  });
+  return res.data;
+};
+
+/**
+ * Fetch live river discharge forecast from Open-Meteo Flood (via backend).
+ * Errors propagate so the UI can show an unavailable/stale state.
+ */
+export const fetchFlood = async (lat, lng) => {
+  if (lat == null || lng == null) {
+    throw new Error('Latitude and longitude are required');
+  }
+  const nLat = Number(lat);
+  const nLng = Number(lng);
+  if (!Number.isFinite(nLat) || !Number.isFinite(nLng) ||
+      nLat < -90 || nLat > 90 || nLng < -180 || nLng > 180) {
+    throw new Error('Invalid latitude or longitude');
+  }
+  const res = await api.get('/api/risk/flood', {
+    params: { lat: nLat, lng: nLng },
+    timeout: 30000,
+  });
+  return res.data;
 };
 
 export const fetchAlerts = async () => {
-  try {
-    const res = await api.get('/api/alerts');
-    return res.data;
-  } catch {
-    return [];
-  }
+  const res = await api.get('/api/alerts');
+  return res.data;
 };
 
 export const fetchWeatherForCity = async (city) => {
-  try {
-    const res = await api.get('/api/risk/location', { params: { city } });
-    return res.data;
-  } catch {
-    return null;
-  }
+  const res = await api.get('/api/risk/location', { params: { city } });
+  return res.data;
 };

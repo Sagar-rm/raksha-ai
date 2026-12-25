@@ -29,3 +29,12 @@ export const fetchAIReport = async (alertId) => {
   const res = await api.get(`/api/ai/report/${alertId}`);
   return res.data;
 };
+
+/** Admin-only: import current official NDMA SACHET CAP warnings. */
+export const syncOfficialWarnings = async (maxItems = 8) => {
+  const res = await api.post('/api/alerts/official/sync', null, {
+    params: { max_items: maxItems },
+    timeout: 90000,
+  });
+  return res.data;
+};

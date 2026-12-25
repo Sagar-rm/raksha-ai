@@ -1,9 +1,11 @@
+import { useTranslation } from '../../hooks/useTranslation';
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import useAppStore from '../../store/useAppStore';
 import { sendSOS } from '../../services/sosService';
 
 export default function SOSButton({ floating = false }) {
+  const tr = useTranslation();
   const navigate = useNavigate();
   const userLocation = useAppStore((s) => s.userLocation);
   const setSosStatus = useAppStore((s) => s.setSosStatus);
@@ -20,8 +22,8 @@ export default function SOSButton({ floating = false }) {
         onClick={() => navigate('/sos')}
         className="fixed bottom-6 right-6 z-50 w-14 h-14 rounded-full bg-red-600 text-white flex items-center justify-center shadow-lg hover:scale-110 transition-transform"
         style={{ animation: 'sosRing 2s ease-in-out infinite' }}
-        title="Emergency SOS"
-        aria-label="Go to Emergency SOS"
+        title={tr('ui.emergencySos')}
+        aria-label={tr('ui.goToEmergencySos')}
       >
         <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9" />
@@ -83,7 +85,7 @@ export default function SOSButton({ floating = false }) {
           animation: phase === 'idle' ? 'sosRing 2s ease-in-out infinite' : 'none',
           boxShadow: '0 4px 20px rgba(220,38,38,0.4)',
         }}
-        aria-label="Emergency SOS button"
+        aria-label={tr('ui.emergencySosButton')}
       >
         {(phase === 'idle' || phase === 'confirm') && (
           <span className="absolute inset-0 rounded-full border-4 border-red-400/40 animate-ping" />
@@ -92,17 +94,17 @@ export default function SOSButton({ floating = false }) {
           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9" />
         </svg>
         <p className="text-sm font-bold tracking-widest relative z-10">
-          {phase === 'idle' ? 'SOS' : phase === 'sending' ? '…' : 'ACTIVE'}
+          {phase === 'idle' ? 'SOS' : phase === 'sending' ? '…' : tr('ui.active')}
         </p>
       </button>
 
       {phase === 'confirm' && (
         <div className="card border-red-800/50 bg-red-900/20 w-full max-w-xs p-4 animate-fade-in">
-          <p className="font-semibold text-rs-text text-sm text-center mb-1">Confirm Emergency SOS?</p>
-          <p className="text-xs text-rs-text-3 text-center mb-3">Your GPS location will be shared with rescue teams.</p>
+          <p className="font-semibold text-rs-text text-sm text-center mb-1">{tr('ui.confirmEmergencySos')}</p>
+          <p className="text-xs text-rs-text-3 text-center mb-3">{tr('ui.yourGpsLocationWillBeSharedWith')}</p>
           <div className="flex gap-2">
-            <button onClick={handleConfirm} className="btn btn-danger flex-1 text-sm">Send SOS</button>
-            <button onClick={() => setPhase('idle')} className="btn btn-secondary flex-1 text-sm">Cancel</button>
+            <button onClick={handleConfirm} className="btn btn-danger flex-1 text-sm">{tr('core.sendSOS')}</button>
+            <button onClick={() => setPhase('idle')} className="btn btn-secondary flex-1 text-sm">{tr('core.cancel')}</button>
           </div>
         </div>
       )}
@@ -111,10 +113,10 @@ export default function SOSButton({ floating = false }) {
         <div className="card border-emerald-800/50 bg-emerald-900/20 w-full max-w-xs p-4 animate-fade-in">
           <div className="flex items-center gap-2 mb-3">
             <span className="w-2 h-2 bg-red-600 rounded-full animate-pulse" />
-            <span className="font-semibold text-sm text-red-500">SOS Signal Active</span>
+            <span className="font-semibold text-sm text-red-500">{tr('ui.sosSignalActive')}</span>
           </div>
           <button onClick={handleCancel} className="btn w-full text-sm bg-emerald-900/20 text-emerald-400 border border-emerald-800/50 hover:bg-emerald-800/30">
-            I am safe — Cancel SOS
+            {tr('ui.iAmSafeCancelSos')}
           </button>
         </div>
       )}
@@ -123,11 +125,11 @@ export default function SOSButton({ floating = false }) {
         <div className="card border-red-800/50 bg-red-900/20 w-full max-w-xs p-4 animate-fade-in">
           <div className="flex items-center gap-2 mb-3">
             <span className="w-2 h-2 bg-red-600 rounded-full" />
-            <span className="font-semibold text-sm text-red-500">SOS Failed</span>
+            <span className="font-semibold text-sm text-red-500">{tr('ui.sosFailed')}</span>
           </div>
-          <p className="text-xs text-red-400 mb-3">{error}</p>
+          <p className="text-xs text-red-400 mb-3">{tr(error)}</p>
           <button onClick={() => setPhase('idle')} className="btn w-full text-sm btn-sm bg-red-600 text-white hover:bg-red-700">
-            Retry
+            {tr('ui.retry')}
           </button>
         </div>
       )}

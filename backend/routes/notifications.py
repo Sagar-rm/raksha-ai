@@ -16,6 +16,7 @@ from services.notification_service import (
     _SMS_PROVIDER,
     _PUSH_PROVIDER,
 )
+from utils.timestamp import utc_iso
 
 router = APIRouter(tags=["Notifications"])
 
@@ -85,7 +86,7 @@ class NotificationMarkRead(BaseModel):
 
 
 def _iso(dt):
-    return dt.isoformat() if dt else None
+    return utc_iso(dt)
 
 
 @router.get("/preferences", response_model=PreferenceOut)
@@ -103,7 +104,7 @@ def update_preferences(
 ):
     """Update the authenticated user's notification preferences."""
     prefs = get_or_create_preferences(db, current_user.id)
-    update_data = data.model_dump(exclude_unset=True)
+    update_data = data.model_dump(exclude_unset=True, exclude_none=True)
     for field, value in update_data.items():
         setattr(prefs, field, value)
     db.commit()
@@ -152,9 +153,9 @@ def provider_status(current_user = Depends(require_user)):
     """Return whether SMS/push providers are configured (delivery unavailable if not)."""
     return {
         "sms_provider": _SMS_PROVIDER.name,
-        "sms_available": _SMS_PROVIDER.name != "demo",
+        "sms_available": bool(getattr(_SMS_PROVIDER, "configured", False)),
         "push_provider": _PUSH_PROVIDER.name,
-        "push_available": _PUSH_PROVIDER.name != "demo",
+        "push_available": bool(getattr(_PUSH_PROVIDER, "configured", False)),
     }
 
 
@@ -182,7 +183,7 @@ async def send_sms(
         message_id=result.get("message_id"),
         error=result.get("error"),
     )
-    audit_notification(db, current_user.id, "notification_send_sms", f"to={data.to}, status={result['status']}")
+    audit_notification(db, current_user.id, "notification_send_sms", f"status={result['status']}")
     return {
         "id": notif.id,
         "user_id": notif.user_id,

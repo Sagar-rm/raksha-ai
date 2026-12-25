@@ -18,10 +18,7 @@ COPY . .
 
 # Environment variables (set at runtime)
 ENV DATABASE_URL=sqlite:///./raksha_ai.db
-ENV SECRET_KEY=dev-insecure-change-me
 ENV ENVIRONMENT=production
-ENV FRONTEND_URL=http://localhost:5173
-ENV ALLOWED_ORIGINS=http://localhost:5173
 
 # Expose API port
 EXPOSE 8000

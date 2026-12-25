@@ -79,10 +79,10 @@ class RateLimiter:
             logger.info("Rate limiter initialized with Redis backend")
             return True
         except Exception as e:
-            msg = f"Failed to connect to Redis: {e}"
+            msg = f"Failed to connect to Redis ({type(e).__name__})"
             if IS_PRODUCTION:
                 logger.critical(f"{msg}. Production startup failed.")
-                raise RuntimeError(f"Production startup failed: Cannot connect to Redis at {self._redis_url}. {e}")
+                raise RuntimeError("Production startup failed: cannot connect to Redis.") from None
             logger.warning(f"{msg}. Falling back to in-memory rate limiting (development only).")
             self._initialized = True
             return False
@@ -235,6 +235,7 @@ class RateLimiter:
 _login_limiter = RateLimiter("login")
 _register_limiter = RateLimiter("register")
 _general_limiter = RateLimiter("api")
+_vani_limiter = RateLimiter("vani")
 
 
 async def init_rate_limiters() -> dict:
@@ -246,6 +247,7 @@ async def init_rate_limiters() -> dict:
         login_ok = await _login_limiter.initialize()
         register_ok = await _register_limiter.initialize()
         general_ok = await _general_limiter.initialize()
+        vani_ok = await _vani_limiter.initialize()
     except RuntimeError:
         # Re-raise production startup failures
         raise
@@ -254,7 +256,8 @@ async def init_rate_limiters() -> dict:
         "login": login_ok,
         "register": register_ok,
         "general": general_ok,
-        "redis_available": REDIS_AVAILABLE and (_login_limiter._use_redis or _register_limiter._use_redis or _general_limiter._use_redis),
+        "vani": vani_ok,
+        "redis_available": REDIS_AVAILABLE and (_login_limiter._use_redis or _register_limiter._use_redis or _general_limiter._use_redis or _vani_limiter._use_redis),
     }
 
 
@@ -263,6 +266,7 @@ async def close_rate_limiters():
     await _login_limiter.close()
     await _register_limiter.close()
     await _general_limiter.close()
+    await _vani_limiter.close()
 
 
 async def reset_all_rate_limits():
@@ -270,6 +274,7 @@ async def reset_all_rate_limits():
     await _login_limiter.reset_all()
     await _register_limiter.reset_all()
     await _general_limiter.reset_all()
+    await _vani_limiter.reset_all()
 
 
 async def check_login_rate_limit(identifier: str) -> Tuple[bool, int, int]:
@@ -285,3 +290,8 @@ async def check_register_rate_limit(identifier: str) -> Tuple[bool, int, int]:
 async def check_general_rate_limit(identifier: str, max_requests: int = 100, window_seconds: int = 60) -> Tuple[bool, int, int]:
     """Check general API rate limit."""
     return await _general_limiter.check_rate_limit(identifier, max_requests, window_seconds)
+
+
+async def check_vani_rate_limit(identifier: str, max_requests: int = 20, window_seconds: int = 60) -> Tuple[bool, int, int]:
+    """Check VANI AI rate limit: 20 requests per 60 seconds per identifier by default."""
+    return await _vani_limiter.check_rate_limit(identifier, max_requests, window_seconds)

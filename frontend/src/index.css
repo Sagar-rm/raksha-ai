@@ -147,6 +147,24 @@ a:hover { color: var(--blue-dark); }
   /* ---- Page Container ------------------------------------ */
   .page-container {
     @apply pt-16 min-h-screen;
+    overflow-wrap: anywhere;
+  }
+
+  .page-container :is(.grid, .flex) > :not(.shrink-0, .flex-shrink-0, .leaflet-container) {
+    min-inline-size: 0;
+  }
+
+  .page-container :is(.btn, .badge, .pill) {
+    max-inline-size: 100%;
+    white-space: normal;
+  }
+
+  [dir="rtl"] main :is(.text-left, th) {
+    text-align: start;
+  }
+
+  [dir="rtl"] :is(input[type="email"],input[type="tel"],input[type="number"],#join-code,.leaflet-container) {
+    direction: ltr;
   }
 
   .page-inner {
@@ -408,6 +426,8 @@ a:hover { color: var(--blue-dark); }
 
   .modal {
     @apply card max-w-lg w-full p-6 relative;
+    max-height: calc(100dvh - 2rem);
+    overflow-y: auto;
     animation: slideUp 0.2s ease-out;
   }
 
@@ -415,7 +435,7 @@ a:hover { color: var(--blue-dark); }
   .toast {
     @apply fixed bottom-6 right-4 sm:right-6 z-[60] flex items-center gap-3 px-4 py-3 rounded-lg text-sm font-medium shadow-lg;
     animation: slideUp 0.25s ease-out;
-    max-width: 360px;
+    max-width: min(360px, calc(100vw - 2rem));
   }
 
   .toast-success { @apply toast bg-green-600 text-white; }

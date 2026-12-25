@@ -1,7 +1,9 @@
+import { useTranslation } from '../../hooks/useTranslation';
 import { useEffect, useState } from 'react';
 import { getRiskLevel } from '../../utils/riskCalculator';
 
 export default function RiskMeter({ score = 0, location = '', size = 'md', showLabel = true }) {
+  const tr = useTranslation();
   const [displayScore, setDisplayScore] = useState(0);
   const level = getRiskLevel(score);
 
@@ -46,7 +48,7 @@ export default function RiskMeter({ score = 0, location = '', size = 'md', showL
           {showLabel && (
             <span className={`font-semibold ${cfg.labelText} tracking-wide`}
               style={{ color: level.color }}>
-              {level.label}
+              {tr(level.label)}
             </span>
           )}
         </div>
@@ -65,7 +67,7 @@ export default function RiskMeter({ score = 0, location = '', size = 'md', showL
       </div>
 
       {showLabel && (
-        <p className="text-[10px] text-rs-text-3 mt-1">{level.description}</p>
+        <p className="text-[10px] text-rs-text-3 mt-1">{tr(level.description)}</p>
       )}
     </div>
   );

@@ -1,4 +1,6 @@
+import { useTranslation } from '../../hooks/useTranslation';
 export default function LoadingScreen() {
+  const tr = useTranslation();
   return (
     <div className="min-h-screen bg-rs-bg flex items-center justify-center">
       <div className="text-center">
@@ -8,7 +10,7 @@ export default function LoadingScreen() {
           </svg>
         </div>
         <h1 className="font-rajdhani font-bold text-xl text-rs-text mb-1">Raksha AI</h1>
-        <p className="text-sm text-rs-text-3">Initialising emergency platform…</p>
+        <p className="text-sm text-rs-text-3">{tr('ui.initialisingEmergencyPlatform')}</p>
         <div className="flex justify-center gap-1.5 mt-4">
           {[0, 1, 2].map((i) => (
             <div

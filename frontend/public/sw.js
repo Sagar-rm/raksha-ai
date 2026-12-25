@@ -1,7 +1,7 @@
 // RAKSHA AI Service Worker — Offline application shell
 // Caches core assets and public emergency guidance. Never caches sensitive
 // user data, tokens, or location information.
-const CACHE_NAME = 'raksha-ai-v1';
+const CACHE_NAME = 'raksha-ai-v2';
 const OFFLINE_URL = '/';
 
 const ASSETS = [
@@ -21,7 +21,7 @@ self.addEventListener('install', (event) => {
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys().then((keys) =>
-      Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)))
+      Promise.all(keys.filter((k) => k.startsWith('raksha-ai-') && k !== CACHE_NAME).map((k) => caches.delete(k)))
     )
   );
   self.clients.claim();
@@ -32,21 +32,24 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url);
 
   // Only handle same-origin GET requests
-  if (request.method !== 'GET' || !url.origin.startsWith(self.location.origin)) {
+  if (request.method !== 'GET' || url.origin !== self.location.origin || request.headers.has('Authorization')) {
     return;
   }
 
-  // API requests: never cache offline (network-only)
-  if (url.pathname.startsWith('/api/')) {
-    event.respondWith(
-      fetch(request).catch(() =>
-        caches.match(OFFLINE_URL).then((res) => res || new Response(JSON.stringify({ error: 'offline' }), { status: 503, headers: { 'Content-Type': 'application/json' } }))
-      )
-    );
+  // Never represent a failed API or health request as a successful HTML page.
+  if (url.pathname === '/health' || /^\/api(?:\/|$)/.test(url.pathname)) return;
+  if (request.mode === 'navigate') {
+    event.respondWith(fetch(request).then(async response => {
+      if (response.ok && response.headers.get('content-type')?.includes('text/html')) {
+        const cache = await caches.open(CACHE_NAME);
+        await cache.put(OFFLINE_URL, response.clone());
+      }
+      return response;
+    }).catch(() => caches.match(OFFLINE_URL)));
     return;
   }
 
-  // App shell: cache-first, then network
+  if (!url.pathname.startsWith('/assets/') && !ASSETS.includes(url.pathname)) return;
   event.respondWith(
     caches.match(request).then((cached) => {
       if (cached) return cached;
@@ -56,7 +59,7 @@ self.addEventListener('fetch', (event) => {
           caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
         }
         return response;
-      }).catch(() => caches.match(OFFLINE_URL));
+      });
     })
   );
 });

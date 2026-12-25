@@ -1,0 +1,12 @@
+.*
+**/.env*
+node_modules
+dist
+coverage
+tests
+**/*.test.*
+**/*.log
+**/*.key
+**/*.pem
+**/*credentials*
+**/secrets

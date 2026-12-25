@@ -1,20 +1,26 @@
 # RAKSHA AI — Docker Compose (development / production reference)
 # Copy to docker-compose.override.yml for local tweaks.
-version: "3.8"
 
 services:
   backend:
     build: ./backend
     container_name: raksha-backend
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8001:8000"
     env_file:
       - ./backend/.env
     environment:
-      - DATABASE_URL=postgresql://postgres:postgres@db:5432/raksha_ai
+      - DATABASE_URL=postgresql://postgres:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@db:5432/raksha_ai
+      - TEST_MODE=false
+      - REDIS_URL=redis://redis:6379/0
+      - ALLOWED_HOSTS=localhost,127.0.0.1,0.0.0.0,backend
+      - ALLOWED_ORIGINS=http://localhost:5174,http://127.0.0.1:5174
       - ENVIRONMENT=production
     depends_on:
-      - db
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
     restart: unless-stopped
 
   db:
@@ -22,21 +28,35 @@ services:
     container_name: raksha-db
     environment:
       POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
       POSTGRES_DB: raksha_ai
     volumes:
       - raksha_db_data:/var/lib/postgresql/data
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5433:5432"
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres", "-d", "raksha_ai"]
+      interval: 3s
+      retries: 20
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    container_name: raksha-redis
+    ports:
+      - "127.0.0.1:6380:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      retries: 20
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
     restart: unless-stopped
 
   frontend:
     build: ./frontend
     container_name: raksha-frontend
     ports:
-      - "5173:80"
-    environment:
-      - VITE_API_URL=http://localhost:8000
+      - "127.0.0.1:5174:80"
     depends_on:
       - backend
     restart: unless-stopped

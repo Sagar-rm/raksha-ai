@@ -1,6 +1,8 @@
+import { useTranslation } from '../../hooks/useTranslation';
 import useAppStore from '../../store/useAppStore';
 
 export default function AlertBanner() {
+  const tr = useTranslation();
   const activeAlerts = useAppStore((s) => s.activeAlerts);
   const critical = activeAlerts.filter((a) => a.severity === 'critical');
   if (!critical.length) return null;
@@ -10,7 +12,7 @@ export default function AlertBanner() {
       <div className="max-w-7xl mx-auto flex items-center gap-3">
         <span className="badge-critical flex-shrink-0 text-xs">
           <span className="w-1.5 h-1.5 bg-red-600 rounded-full animate-pulse" />
-          {critical.length} Critical Alert{critical.length > 1 ? 's' : ''}
+          {critical.length} {tr('ui.criticalWeather')}
         </span>
         <div className="overflow-hidden flex-1">
           <div className="flex gap-8 animate-ticker whitespace-nowrap" style={{ animationDuration: '30s' }}>

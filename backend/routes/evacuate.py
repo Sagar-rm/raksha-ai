@@ -1,23 +1,44 @@
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 from database import get_db
+from dependencies import require_user
 from models.shelter import Shelter
-from services.claude_service import get_shelter_recommendation
-from pydantic import BaseModel
+from models.alert import Alert
+from datetime import datetime, timezone
+from sqlalchemy import or_
 from typing import Optional
 import json, math, os
 import httpx
+import time
 
 router = APIRouter()
 
 # OSRM configuration
-OSRM_BASE_URL = os.getenv("OSRM_BASE_URL", "http://router.project-osrm.org")
+OSRM_BASE_URL = os.getenv("OSRM_BASE_URL", "https://router.project-osrm.org")
+# OSRM timeout in seconds (configurable via env)
+OSRM_TIMEOUT_SECONDS = int(os.getenv("OSRM_TIMEOUT_SECONDS", "8"))
+# Simple in-memory cache for routes (key: f"{from_lat},{from_lng},{to_lat},{to_lng},{profile}")
+_osrm_cache = {}
+OSRM_CACHE_TTL_SECONDS = int(os.getenv("OSRM_CACHE_TTL_SECONDS", "300"))  # 5 minutes default
 
 def _dist(lat1, lng1, lat2, lng2):
-    return math.sqrt((lat1 - lat2)**2 + (lng1 - lng2)**2) * 111
+    a = math.sin(math.radians(lat2 - lat1) / 2) ** 2
+    a += math.cos(math.radians(lat1)) * math.cos(math.radians(lat2)) * math.sin(math.radians(lng2 - lng1) / 2) ** 2
+    return 12742 * math.asin(math.sqrt(min(1, a)))
+
+def _get_cache_key(from_lat: float, from_lng: float, to_lat: float, to_lng: float, profile: str) -> str:
+    return f"{from_lat:.6f},{from_lng:.6f},{to_lat:.6f},{to_lng:.6f},{profile}"
 
 async def _fetch_osrm_route(from_lat: float, from_lng: float, to_lat: float, to_lng: float, profile: str = "foot"):
-    """Fetch route from OSRM API."""
+    """Fetch route from OSRM API with caching."""
+    cache_key = _get_cache_key(from_lat, from_lng, to_lat, to_lng, profile)
+    
+    # Check cache
+    if cache_key in _osrm_cache:
+        cached = _osrm_cache[cache_key]
+        if time.time() - cached["timestamp"] < OSRM_CACHE_TTL_SECONDS:
+            return cached["data"]
+    
     url = f"{OSRM_BASE_URL}/route/v1/{profile}/{from_lng},{from_lat};{to_lng},{to_lat}"
     params = {
         "overview": "full",
@@ -26,7 +47,7 @@ async def _fetch_osrm_route(from_lat: float, from_lng: float, to_lat: float, to_
         "annotations": "distance,duration",
     }
     try:
-        async with httpx.AsyncClient(timeout=15) as client:
+        async with httpx.AsyncClient(timeout=OSRM_TIMEOUT_SECONDS) as client:
             resp = await client.get(url, params=params)
             if resp.status_code != 200:
                 return None
@@ -34,13 +55,21 @@ async def _fetch_osrm_route(from_lat: float, from_lng: float, to_lat: float, to_
             if data.get("code") != "Ok" or not data.get("routes"):
                 return None
             route = data["routes"][0]
-            return {
-                "distance_km": round(route["distance"] / 1000, 1),
-                "duration_min": round(route["duration"] / 60),
-                "geometry": route["geometry"]["coordinates"],  # [lng, lat] pairs
+            coords = route["geometry"]["coordinates"]
+            if (len(coords) < 2 or not all(-180 <= x <= 180 and -90 <= y <= 90 for x, y in coords)
+                    or not all(math.isfinite(n) and n >= 0 for n in (route["duration"], route["distance"]))):
+                return None
+            result = {
+                "distance_km": round(route["distance"] / 1000, 3),
+                "duration_min": math.ceil(route["duration"] / 60),
+                "geometry": coords,  # [lng, lat] pairs
             }
-    except Exception as e:
-        print(f"OSRM error: {e}")
+            # Cache the result
+            if len(_osrm_cache) >= 256:
+                _osrm_cache.pop(next(iter(_osrm_cache)))
+            _osrm_cache[cache_key] = {"data": result, "timestamp": time.time()}
+            return result
+    except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError, AttributeError, OverflowError):
         return None
 
 @router.get("/route")
@@ -51,14 +80,21 @@ async def get_evacuation_route(
     to_lng: Optional[float] = Query(None, ge=-180, le=180),
     disaster: str = "flood",
     profile: str = Query("foot", pattern="^(foot|driving|cycling)$"),
+    shelter_id: Optional[int] = None,
     db: Session = Depends(get_db),
+    current_user=Depends(require_user),
 ):
     """Calculate evacuation route using OSRM road network.
     If to_lat/to_lng not provided, routes to nearest open shelter.
     """
     # Determine destination: nearest shelter if not specified
-    if to_lat is None or to_lng is None:
-        shelters = db.query(Shelter).filter(Shelter.status == "open").all()
+    if (to_lat is None) != (to_lng is None) or (shelter_id is not None and to_lat is not None):
+        raise HTTPException(status_code=422, detail="Specify a shelter or both destination coordinates")
+    if to_lat is None:
+        query = db.query(Shelter).filter(Shelter.status == "open", Shelter.occupancy < Shelter.capacity)
+        if shelter_id is not None:
+            query = query.filter(Shelter.id == shelter_id)
+        shelters = query.all()
         if not shelters:
             raise HTTPException(status_code=404, detail="No open shelters found for routing")
         # Find nearest shelter
@@ -72,56 +108,75 @@ async def get_evacuation_route(
     route_data = await _fetch_osrm_route(from_lat, from_lng, to_lat, to_lng, profile)
 
     if not route_data:
-        # Fallback: straight-line estimate with clear demo labeling
-        straight_km = _dist(from_lat, from_lng, to_lat, to_lng)
-        return {
-            "id": "route-fallback",
-            "source": "fallback-straight-line",
-            "warning": "OSRM routing unavailable — showing straight-line estimate only",
-            "distance_km": round(straight_km, 1),
-            "walking_time_min": round(straight_km * 12),
-            "vehicle_time_min": round(straight_km * 2),
-            "path": [[from_lat, from_lng], [to_lat, to_lng]],
-            "status": "unknown",
-            "disaster_type": disaster,
-            "destination": destination_name,
-            "warnings": ["Route is estimated — verify with local authorities before evacuating"],
-        }
+        # Never fabricate a navigable route when the road-routing provider is
+        # unavailable. Return an honest error instead of a straight-line path.
+        raise HTTPException(
+            status_code=503,
+            detail="Road routing is currently unavailable. No route was generated; follow local authority guidance.",
+        )
 
     # Convert OSRM geometry [lng, lat] to [lat, lng] for frontend
     path = [[coord[1], coord[0]] for coord in route_data["geometry"]]
+
+    warnings = ["Verify road conditions with local authorities before evacuating."]
+    # Hazard-aware routing: warn when an active alert affects the start or
+    # destination area. Only real administrator / official alerts are used;
+    # this is an advisory, never a guarantee that the route is safe.
+    try:
+        now = datetime.now(timezone.utc).replace(tzinfo=None)
+        hazard_alerts = db.query(Alert).filter(
+            Alert.status == "active", Alert.source != "demo",
+            or_(Alert.expires_at.is_(None), Alert.expires_at > now),
+        ).all()
+        for alert in hazard_alerts:
+            if alert.lat is None or alert.lng is None:
+                continue
+            for label, lat, lng in (("start", from_lat, from_lng), ("destination", to_lat, to_lng)):
+                if _dist(lat, lng, alert.lat, alert.lng) <= 20.0:
+                    warnings.append(
+                        f"Active {alert.severity} {alert.disaster_type} alert near {label} "
+                        f"({alert.location_name}). Treat the route as unverified and follow local authority guidance."
+                    )
+                    break
+    except Exception:
+        warnings.append("Unable to load nearby alerts.")
 
     return {
         "id": f"route-{int(from_lat*1000)}-{int(from_lng*1000)}",
         "source": "osrm",
         "distance_km": route_data["distance_km"],
-        "walking_time_min": route_data["duration_min"] if profile == "foot" else round(route_data["duration_min"] / 3),
-        "vehicle_time_min": route_data["duration_min"] if profile == "driving" else round(route_data["duration_min"] * 3),
+        "duration_min": route_data["duration_min"],
+        "walking_time_min": route_data["duration_min"] if profile == "foot" else None,
+        "vehicle_time_min": route_data["duration_min"] if profile == "driving" else None,
         "path": path,
-        "status": "clear",
+        "status": "unknown",
         "disaster_type": disaster,
         "destination": destination_name,
         "profile": profile,
-        "warnings": ["Verify road conditions with local authorities before evacuating"],
+        "warnings": warnings,
     }
 
 @router.post("/route/{route_id}/block")
-async def report_route_blocked(route_id: str):
-    """Report a route segment as blocked — triggers recalculation.
-    Note: This is a placeholder. Real implementation would store blocked segments
-    and re-route avoiding them.
+async def report_route_blocked(route_id: str, current_user=Depends(require_user)):
+    """Route-block reporting is not implemented yet.
+
+    Returns an honest 501 instead of pretending a block was stored or that an
+    alternate route exists.
     """
-    return {
-        "success": True,
-        "message": "Route block reported. Recalculate route to avoid blocked segments.",
-        "alternate_available": True,
-        "note": "Blocking reports are not yet persisted. Use 'Find Evacuation Route' again for alternate.",
-    }
+    raise HTTPException(
+        status_code=501,
+        detail="Route blocking reports are not supported yet. No block was recorded.",
+    )
 
 @router.get("/shelters")
-async def get_nearby_shelters(lat: float, lng: float, db: Session = Depends(get_db)):
+async def get_nearby_shelters(
+    lat: float = Query(..., ge=-90, le=90),
+    lng: float = Query(..., ge=-180, le=180),
+    db: Session = Depends(get_db),
+    current_user=Depends(require_user),
+):
     """Get shelters near a location, sorted by distance."""
-    shelters = db.query(Shelter).filter(Shelter.status == "open").all()
+    shelters = db.query(Shelter).filter(Shelter.status == "open", Shelter.occupancy < Shelter.capacity).all()
     result = []
     for s in shelters:
         dist = _dist(lat, lng, s.lat, s.lng)

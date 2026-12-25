@@ -1,116 +1,89 @@
 import { api } from './api';
 
+/**
+ * AI/assistant service calls. All errors (including 429/503 and unavailable
+ * provider states) are propagated so pages can display honest messages.
+ * No mock/fake operational answers are returned here.
+ */
+
 export const getRecommendation = async (data) => {
+  const res = await api.post('/api/ai/recommend', data, { timeout: 30000 });
+  return res.data;
+};
+
+/**
+ * Chat with VANI. Supports AbortSignal for cancellation and a per-call timeout
+ * (default 25s, below the backend rate-limit window) to prevent infinite loading.
+ */
+export const chatWithVani = async (message, language = 'en', location = {}, history = [], { signal, timeoutMs = 25000 } = {}) => {
+  const payload = { message, language, history };
+  if (location.lat != null && location.lng != null) {
+    payload.lat = location.lat;
+    payload.lng = location.lng;
+  }
+  // Context is built server-side from authoritative backend data; the client
+  // only supplies optional coordinates for the user's current location.
+  const res = await api.post('/api/ai/vani', payload, { signal, timeout: timeoutMs });
+  return res.data;
+};
+
+/**
+ * Fetch AI provider status from the backend. Never throws — on any network
+ * error returns a safe offline status so the UI can always render a badge.
+ */
+export const fetchAIStatus = async () => {
   try {
-    const res = await api.post('/api/ai/recommend', data, { timeout: 30000 });
+    const res = await api.get('/api/ai/status', { timeout: 5000 });
     return res.data;
   } catch {
     return {
-      recommendation: 'Based on current conditions, it is advised to move to higher ground immediately. Avoid river crossings and low-lying areas. Keep emergency kit ready with water, torch, and documents.',
-      confidence: 0.89,
-      source: 'demo-fallback',
+      ai_available: false,
+      provider: 'Raksha Offline Assistance',
+      model: 'offline-kb-v1',
+      reason: 'unreachable',
     };
   }
 };
 
-export const chatWithVani = async (message, language = 'en', context = {}) => {
+/**
+ * Ask the backend to re-probe Gemini availability (auto-recover).
+ * Never throws — returns a safe offline status on error.
+ */
+export const recoverAI = async () => {
   try {
-    const res = await api.post('/api/ai/vani', { message, language, context }, { timeout: 30000 });
+    const res = await api.post('/api/ai/recover', {}, { timeout: 8000 });
     return res.data;
   } catch {
-    // Mock VANI response — clearly labelled as demo fallback
-    const responses = {
-      en: `Based on current data from ASTRA Engine, I can help you. The current risk level in your area is HIGH. I recommend staying indoors and keeping your emergency kit ready. Would you like me to find the nearest shelter or check on your family members?`,
-      hi: `ASTRA इंजन के मौजूदा डेटा के आधार पर, मैं आपकी मदद कर सकती हूँ। आपके क्षेत्र में वर्तमान जोखिम स्तर उच्च है। मेरा सुझाव है कि घर के अंदर रहें और अपनी आपातकालीन किट तैयार रखें। क्या आप चाहते हैं कि मैं निकटतम आश्रय खोजूँ?`,
-      bn: `ASTRA ইঞ্জিনের বর্তমান তথ্যের উপর ভিত্তি করে, আমি আপনাকে সাহায্য করতে পারি। আপনার এলাকায় বর্তমান ঝুঁকির মাত্রা UcChó। আমি সুপারিশ করি ঘরে থাকুন এবং আপনার জরুরি কিট প্রস্তুত রাখুন।`,
-      ta: `ASTRA இன்ஜினின் தற்போதைய தரவுகளின் அடிப்படையில், நான் உங்களுக்கு உதவ முடியும். உங்கள் பகுதியில் தற்போதைய ஆபத்து நிலை அதிகம். வீட்டிற்குள் இருக்குமாறும், அவசர கிட்டை தயாராக வைத்திருக்குமாறும் பரிந்துரைக்கிறேன்.`,
-    };
-    return {
-      response: responses[language] || responses.en,
-      language,
-      timestamp: new Date().toISOString(),
-      source: 'demo-fallback',
-    };
+    return { ai_available: false, reason: 'unreachable' };
   }
 };
 
 export const getAIReport = async (alertId) => {
-  try {
-    const res = await api.get(`/api/ai/report/${alertId}`);
-    return res.data;
-  } catch {
-    return {
-      report: `AI report unavailable — showing sample data.`,
-      generatedAt: new Date().toISOString(),
-      confidence: 0,
-      source: 'demo-fallback',
-      dataSources: [],
-    };
-  }
+  const res = await api.get(`/api/ai/report/${alertId}`, { timeout: 30000 });
+  return res.data;
 };
 
 export const optimizeTeams = async (sosRequests, teams) => {
-  try {
-    const res = await api.get('/api/rescue/optimize', { params: { sosRequests, teams } });
-    return res.data;
-  } catch {
-    return {
-      assignments: [],
-      totalTimeSaved: '0 minutes',
-      confidence: 0,
-      source: 'demo-fallback',
-    };
-  }
+  const res = await api.get('/api/rescue/optimize', { params: { sosRequests, teams } });
+  return res.data;
 };
 
-export const getEvacuationRoute = async (fromLat, fromLng, disasterType, profile = 'foot') => {
-  try {
-    const res = await api.get('/api/evacuate/route', {
-      params: { from_lat: fromLat, from_lng: fromLng, disaster: disasterType, profile },
-    });
-    return res.data;
-  } catch {
-    return {
-      id: 'route-001',
-      distance: '4.7 km',
-      walkingTime: '~55 minutes',
-      vehicleTime: '~12 minutes',
-      path: [
-        [fromLat, fromLng],
-        [fromLat + 0.005, fromLng + 0.008],
-        [fromLat + 0.012, fromLng + 0.015],
-        [fromLat + 0.018, fromLng + 0.012],
-        [fromLat + 0.025, fromLng + 0.020],
-      ],
-      shelters: [],
-      crowdVerified: 47,
-      status: 'clear',
-      source: 'demo-fallback',
-      note: 'Demo route — not a verified evacuation path.',
-    };
-  }
+export const getEvacuationRoute = async (fromLat, fromLng, disasterType, profile = 'foot', shelterId) => {
+  const res = await api.get('/api/evacuate/route', {
+    params: { from_lat: fromLat, from_lng: fromLng, disaster: disasterType, profile, shelter_id: shelterId },
+    timeout: 20000,
+  });
+  return res.data;
 };
 
-export const getShelterRecommendation = async (userContext) => {
-  try {
-    const res = await api.post('/api/ai/recommend', { type: 'shelter', ...userContext }, { timeout: 30000 });
-    const data = res.data;
-    if (data.shelter_name && !data.shelter) {
-      return {
-        shelter: { name: data.shelter_name, reason: data.reason || '', distance: data.distance || '' },
-        confidence: data.confidence || 0.87,
-      };
-    }
-    return data;
-  } catch {
-    return {
-      shelter: {
-        name: 'Kendriya Vidyalaya Shelter',
-        distance: '1.2 km',
-        reason: 'Has medical room (you mentioned elderly parent), only 43% full, 1.2km from your location.',
-      },
-      confidence: 0.87,
-      source: 'demo-fallback',
-    };
-  }
+export const getShelterRecommendation = async (userContext = {}) => {
+  const payload = {
+    type: 'shelter',
+    lat: userContext.lat,
+    lng: userContext.lng,
+    has_elderly: userContext.hasElderly ?? userContext.has_elderly ?? false,
+    family_size: userContext.familySize ?? userContext.family_size ?? 1,
+  };
+  const res = await api.post('/api/ai/recommend', payload, { timeout: 30000 });
+  return res.data;
 };

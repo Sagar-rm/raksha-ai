@@ -1,13 +1,15 @@
 """Authentication routes: register, login, current user."""
 from fastapi import APIRouter, Depends, HTTPException, status, Request
 from sqlalchemy.orm import Session
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, EmailStr, Field, field_serializer
+from utils.timestamp import utc_iso
+from services.gemini_service import LANGUAGES
 from typing import Optional
 from datetime import datetime
 
 from database import get_db
 from dependencies import require_user
-from models.user import User
+from models.user import User, rejected_ids
 from models.audit_log import AuditLog
 from utils.security import hash_password, verify_password, create_access_token
 from utils.rate_limiter import check_login_rate_limit, check_register_rate_limit, RateLimiterUnavailable
@@ -16,6 +18,7 @@ router = APIRouter(tags=["Auth"])
 
 
 class UserRegister(BaseModel):
+    language: str = "en"
     phone: Optional[str] = None
     email: Optional[EmailStr] = None
     name: str = Field(min_length=2, max_length=100)
@@ -42,11 +45,30 @@ class UserOut(BaseModel):
     name: Optional[str] = None
     role: str
     is_active: bool
+    is_approved: bool
     language: Optional[str] = "en"
+    lat: Optional[float] = None
+    lng: Optional[float] = None
     created_at: Optional[datetime] = None
+
+    @field_serializer("created_at")
+    def serialize_created(self, value):
+        return utc_iso(value)
 
     class Config:
         from_attributes = True
+
+
+class UserProfileUpdate(BaseModel):
+    name: Optional[str] = Field(default=None, min_length=2, max_length=100)
+    language: Optional[str] = None
+    lat: Optional[float] = Field(default=None, ge=-90, le=90)
+    lng: Optional[float] = Field(default=None, ge=-180, le=180)
+
+
+class PasswordChange(BaseModel):
+    current_password: str = Field(min_length=6, max_length=128)
+    new_password: str = Field(min_length=6, max_length=128)
 
 
 def _get_user_by_credentials(db: Session, phone: Optional[str], email: Optional[str]):
@@ -104,7 +126,10 @@ async def register(data: UserRegister, request: Request, db: Session = Depends(g
     if data.email and db.query(User).filter(User.email == data.email).first():
         raise HTTPException(status_code=409, detail="Email already registered")
 
+    if data.language not in LANGUAGES:
+        raise HTTPException(status_code=422, detail="Unsupported language")
     user = User(
+        language=data.language,
         phone=data.phone,
         email=data.email,
         name=data.name,
@@ -151,16 +176,17 @@ async def login(data: UserLogin, request: Request, db: Session = Depends(get_db)
     user = _get_user_by_credentials(db, data.phone, data.email)
     if not user or not user.password_hash:
         raise HTTPException(status_code=401, detail="Invalid credentials")
-    if not user.is_active:
+    if not verify_password(data.password, user.password_hash):
+        raise HTTPException(status_code=401, detail="Invalid credentials")
+    if not user.is_active or (user.role == "responder" and not user.is_approved):
         if user.role == "responder" and not user.is_approved:
+            if user.id in rejected_ids(db):
+                raise HTTPException(status_code=401, detail="Responder application rejected. Contact an administrator.")
             raise HTTPException(
                 status_code=401,
                 detail="Responder account pending admin approval. Please contact an administrator.",
             )
         raise HTTPException(status_code=401, detail="Invalid credentials")
-    if not verify_password(data.password, user.password_hash):
-        raise HTTPException(status_code=401, detail="Invalid credentials")
-
     _audit(db, user, "user_login", "user", str(user.id), "success", client_ip)
     token = create_access_token({"sub": str(user.id), "role": user.role})
     return TokenResponse(
@@ -173,3 +199,34 @@ async def login(data: UserLogin, request: Request, db: Session = Depends(get_db)
 def get_me(current_user: User = Depends(require_user)):
     """Return the authenticated user's profile."""
     return current_user
+
+
+@router.put("/me", response_model=UserOut)
+def update_profile(data: UserProfileUpdate, current_user: User = Depends(require_user), db: Session = Depends(get_db)):
+    """Update the authenticated user's profile."""
+    update_data = data.model_dump(exclude_unset=True)
+    if "language" in update_data and update_data["language"] not in LANGUAGES:
+        raise HTTPException(status_code=422, detail="Unsupported language")
+    # A responder's coordinates also back the assigned incident's live map.
+    # Only the tracking endpoint can supply a timestamped responder fix.
+    if current_user.role == "responder" and {"lat", "lng"} & update_data.keys():
+        raise HTTPException(status_code=422, detail="Use GPS location")
+    for field, value in update_data.items():
+        setattr(current_user, field, value)
+    db.commit()
+    db.refresh(current_user)
+    _audit(db, current_user, "user_profile_update", "user", str(current_user.id), ", ".join(sorted(update_data)), "client")
+    return current_user
+
+
+@router.put("/password")
+def change_password(data: PasswordChange, current_user: User = Depends(require_user), db: Session = Depends(get_db)):
+    """Change the authenticated user's password."""
+    if not current_user.password_hash:
+        raise HTTPException(status_code=400, detail="Cannot change password for OAuth accounts without password")
+    if not verify_password(data.current_password, current_user.password_hash):
+        raise HTTPException(status_code=401, detail="Current password is incorrect")
+    current_user.password_hash = hash_password(data.new_password)
+    db.commit()
+    _audit(db, current_user, "user_password_change", "user", str(current_user.id), "password changed", "client")
+    return {"success": True, "message": "Password changed successfully"}

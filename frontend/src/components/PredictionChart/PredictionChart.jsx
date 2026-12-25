@@ -1,3 +1,4 @@
+import { useTranslation } from '../../hooks/useTranslation';
 import { useState } from 'react';
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, ReferenceLine } from 'recharts';
 
@@ -35,11 +36,12 @@ const CustomTooltip = ({ active, payload, label }) => {
 };
 
 export default function PredictionChart({ title = '72-Hour Risk Forecast' }) {
+  const tr = useTranslation();
   const [data] = useState(() => generate72hData());
 
   return (
     <div className="w-full">
-      <p className="section-title mb-3">{title}</p>
+      <p className="section-title mb-3">{tr(title)}</p>
       <ResponsiveContainer width="100%" height={140}>
         <LineChart data={data} margin={{ top: 4, right: 8, left: -20, bottom: 0 }}>
           <CartesianGrid strokeDasharray="3 3" stroke="#E2E6ED" />
@@ -67,10 +69,10 @@ export default function PredictionChart({ title = '72-Hour Risk Forecast' }) {
       </ResponsiveContainer>
       <div className="flex items-center gap-4 mt-1 justify-end">
         <span className="flex items-center gap-1 text-[10px] text-rs-text-3">
-          <span className="w-4 h-0.5 bg-red-600 inline-block" /> Flood
+          <span className="w-4 h-0.5 bg-red-600 inline-block" /> {tr('core.flood')}
         </span>
         <span className="flex items-center gap-1 text-[10px] text-rs-text-3">
-          <span className="w-4 h-0.5 bg-amber-500 inline-block" /> Cyclone
+          <span className="w-4 h-0.5 bg-amber-500 inline-block" /> {tr('ui.cyclone')}
         </span>
       </div>
     </div>

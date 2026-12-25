@@ -1,8 +1,10 @@
+import { useTranslation } from '../../hooks/useTranslation';
 import { Link, Navigate } from 'react-router-dom';
 import useAppStore from '../../store/useAppStore';
 import LoadingScreen from '../LoadingScreen/LoadingScreen';
 
 function AccessDenied({ required }) {
+  const tr = useTranslation();
   return (
     <div className="page-container bg-rs-bg flex items-center justify-center p-4">
       <div className="text-center max-w-md">
@@ -11,15 +13,15 @@ function AccessDenied({ required }) {
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
           </svg>
         </div>
-        <h1 className="font-rajdhani font-bold text-2xl text-rs-text mb-2">Access Denied</h1>
+        <h1 className="font-rajdhani font-bold text-2xl text-rs-text mb-2">{tr('ui.accessDenied')}</h1>
         <p className="text-sm text-rs-text-3 mb-6">
-          You do not have permission to access this page.{' '}
-          {required ? `This area is restricted to: ${required.join(', ')}.` : 'Please sign in to continue.'}
+          {tr('ui.youDoNotHavePermissionToAccess')}{' '}
+          {required ? `${tr('ui.thisAreaIsRestrictedTo')} ${required.map(tr).join(', ')}.` : tr('ui.pleaseSignInToContinue')}
         </p>
         <div className="flex flex-col sm:flex-row items-center justify-center gap-3">
-          <Link to="/" className="btn btn-primary no-underline">Go Home</Link>
+          <Link to="/" className="btn btn-primary no-underline">{tr('ui.goHome')}</Link>
           {required && !required.includes('citizen') ? (
-            <Link to="/dashboard" className="btn btn-secondary no-underline">Dashboard</Link>
+            <Link to="/dashboard" className="btn btn-secondary no-underline">{tr('core.dashboard')}</Link>
           ) : null}
         </div>
       </div>

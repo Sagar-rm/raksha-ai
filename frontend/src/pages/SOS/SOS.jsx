@@ -1,8 +1,13 @@
+import { useTranslation } from '../../hooks/useTranslation';
+import LocationPicker from '../../components/LocationPicker';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import useAppStore from '../../store/useAppStore';
-import { sendSOS, fetchMySOS, cancelSOS, fetchSOSTeam } from '../../services/sosService';
+import { sendSOS, fetchMySOS, cancelSOS, fetchSOSTeam, sosPath, isOpenSOS } from '../../services/sosService';
+import { isStale, useRescueRoute } from '../../hooks/useRescueRoute';
 import { useSSE } from '../../hooks/useSSE';
+import { isValidLatLng } from '../../utils/latlng';
+import { formatAbsoluteTime, parseTimestamp } from '../../utils/timestamp';
 import MapView from '../../components/MapView/MapView';
 
 const EMERGENCY_CONTACTS = [
@@ -17,7 +22,7 @@ const EMERGENCY_CONTACTS = [
 const STATUS_STEPS = [
   { key: 'submitted',    label: 'SOS Submitted',    desc: 'Your emergency signal has been sent.' },
   { key: 'acknowledged', label: 'Acknowledged',     desc: 'A responder has seen your request.' },
-  { key: 'assigned',     label: 'Team Assigned',    desc: 'A rescue team is on the way.' },
+  { key: 'assigned',     label: 'Team Assigned',    desc: 'A rescue team has been assigned. Travel status is not confirmed.' },
   { key: 'resolved',     label: 'Resolved',         desc: 'Your SOS has been resolved.' },
 ];
 
@@ -31,248 +36,220 @@ function getStepIndex(status) {
 }
 
 export default function SOS() {
+  const tr = useTranslation();
   const navigate = useNavigate();
   const isAuthenticated = useAppStore((s) => s.isAuthenticated);
   const isAuthLoading = useAppStore((s) => s.isAuthLoading);
   const setSosStatus = useAppStore((s) => s.setSosStatus);
   const setActiveSOS = useAppStore((s) => s.setActiveSOS);
-  const userLocation = useAppStore((s) => s.userLocation);
+  const [location, setLocation] = useState(null);
 
   // Development-only preview: allow inspecting the SOS page without logging in.
   const isPreview = import.meta.env.DEV && import.meta.env.VITE_DASHBOARD_PREVIEW === 'true';
 
   const [situation, setSituation] = useState('');
+  const [emergencyType, setEmergencyType] = useState('');
+  const [priority, setPriority] = useState('');
   const [phase, setPhase] = useState('idle'); // idle | confirm | sending | active | error
   const [sosData, setSosData] = useState(null);
   const [error, setError] = useState(null);
+  const [cancelling, setCancelling] = useState(false);
+  const [cancelError, setCancelError] = useState(null);
+  const [historyError, setHistoryError] = useState(false);
+  const [teamError, setTeamError] = useState(false);
+  const historyRequest = useRef(null);
   const [mySOS, setMySOS] = useState([]);
   const [sosLoading, setSosLoading] = useState(false);
   const [holdProgress, setHoldProgress] = useState(0);
   const [holding, setHolding] = useState(false);
-  const [holdTimer, setHoldTimer] = useState(null);
-  const [locationError, setLocationError] = useState(null);
-  const [locationAccuracy, setLocationAccuracy] = useState(null);
+  const holdTimer = useRef(null);
+  const holdStart = useRef(0);
   const [teamDetails, setTeamDetails] = useState(null);
   const [teamLoading, setTeamLoading] = useState(false);
-  const [manualLocation, setManualLocation] = useState(null);
-  const [showManualPicker, setShowManualPicker] = useState(false);
-  const [locationConfirmed, setLocationConfirmed] = useState(false);
-  const [locationSource, setLocationSource] = useState(null); // 'gps' | 'stored' | 'manual'
-  const mapRef = useRef(null);
+  const [, tick] = useState(0);
+  const [routeAttempt, retryRoute] = useState(0);
+  const team = teamDetails?.team;
+  const stale = team?.stale || (team?.updated_at && isStale(team.updated_at));
+  const hasFix = team?.id === sosData?.assigned_team_id && sosData?.status === 'responding' &&
+    team?.is_tracking && team.updated_at && !stale && !historyError && isValidLatLng(team.lat, team.lng);
+  const { route: teamRoute, loading: teamRouteLoading, error: routeError } =
+    useRescueRoute(hasFix ? team : null, sosData, routeAttempt);
+  const showIncident = useCallback((incident) => {
+    setSosData(incident);
+    setActiveSOS(incident);
+    setSosStatus(incident?.status ?? null);
+    setPhase(incident ? 'active' : 'idle');
+    if (!incident) {
+      setCancelError(null);
+      setError(null);
+    }
+  }, [setActiveSOS, setSosStatus]);
 
-  const loadTeamDetails = useCallback(async (sosId) => {
-    if (!sosId) return;
-    setTeamLoading(true);
+  // A late pre-mutation poll must not restore a cancelled incident.
+  const loadMySOS = useCallback(async () => {
+    const request = fetchMySOS();
+    historyRequest.current = request;
+    setSosLoading(true);
     try {
-      const data = await fetchSOSTeam(sosId);
-      setTeamDetails(data);
+      const history = await request;
+      if (!Array.isArray(history)) throw new Error('Invalid SOS history');
+      if (request === historyRequest.current) {
+        setMySOS(history);
+        setHistoryError(false);
+      }
     } catch {
-      setTeamDetails({ assigned: false, team: null });
+      if (request === historyRequest.current) setHistoryError(true);
+      // A failed read does not confirm cancellation. Keep the last known state.
     } finally {
-      setTeamLoading(false);
+      if (request === historyRequest.current) setSosLoading(false);
     }
   }, []);
 
-  const loadMySOS = useCallback(() => {
-    setSosLoading(true);
-    fetchMySOS()
-      .then(setMySOS)
-      .catch(() => setMySOS([]))
-      .finally(() => setSosLoading(false));
-  }, []);
+  const closeIncident = useCallback((id, status) => {
+    setMySOS((items) => items.map((item) => item.id === id ? { ...item, status } : item));
+    showIncident(null);
+  }, [showIncident]);
+
+  // Restore on reload and reconcile the selected incident on each successful read.
+  const incidentId = sosData?.id;
+  useEffect(() => {
+    if (phase === 'idle') {
+      const open = mySOS.find(isOpenSOS);
+      if (mySOS.length) showIncident(open ?? null);
+    } else if (phase === 'active') {
+      const current = mySOS.find((item) => item.id === incidentId);
+      if (current && isOpenSOS(current)) showIncident(current);
+      if (current && ['resolved', 'cancelled', 'failed'].includes(current.status)) showIncident(null);
+    }
+  }, [mySOS, phase, incidentId, showIncident]);
 
   useEffect(() => {
     if (isAuthLoading) return;
     if (!isAuthenticated && !isPreview) { navigate('/login'); return; }
     loadMySOS();
     const interval = setInterval(loadMySOS, 20000);
-    return () => clearInterval(interval);
+    return () => {
+      clearInterval(interval);
+      historyRequest.current = null;
+    };
   }, [isAuthenticated, isAuthLoading, navigate, isPreview, loadMySOS]);
 
   // Cleanup hold timer
-  useEffect(() => () => { if (holdTimer) clearInterval(holdTimer); }, [holdTimer]);
+  useEffect(() => () => { if (holdTimer.current) clearInterval(holdTimer.current); }, []);
 
-  // Load team details when active SOS changes
+  // Refresh assignment data alongside the selected incident. Ignore superseded reads.
   useEffect(() => {
-    if (sosData?.id) {
-      const numericId = sosData.id.replace('sos-', '');
-      loadTeamDetails(numericId);
-    } else {
+    let current = true;
+    setTeamError(false);
+    if (!sosData?.assigned_team_id) {
       setTeamDetails(null);
-    }
-  }, [sosData, loadTeamDetails]);
-
-  // SSE for real-time SOS status updates
-  const handleSSEMessage = useCallback((event) => {
-    if (event.type === 'status_change' || event.type === 'state') {
-      // Update sosData with new status
-      setSosData((prev) => prev ? { ...prev, status: event.status } : null);
-      // Update team details if team was assigned
-      if (event.assigned_team_id && !teamDetails?.team?.id) {
-        const numericId = event.sos_id?.replace('sos-', '');
-        if (numericId) loadTeamDetails(numericId);
-      }
-      // Update phase based on status
-      if (event.status === 'resolved' || event.status === 'cancelled') {
-        setPhase('idle');
-        setSosStatus(null);
-        setActiveSOS(null);
-        setSosData(null);
-        fetchMySOS().then(setMySOS).catch(() => {});
-      }
-    } else if (event.type === 'team_assigned') {
-      // Team assigned - refresh team details immediately
-      const numericId = event.sos_id?.replace('sos-', '');
-      if (numericId) loadTeamDetails(numericId);
-      // Update sosData with team assignment info
-      setSosData((prev) => prev ? {
-        ...prev,
-        status: event.status,
-        assigned_team_id: event.assigned_team_id,
-      } : null);
-    } else if (event.type === 'claimed') {
-      // Incident claimed by responder
-      setSosData((prev) => prev ? {
-        ...prev,
-        status: event.status,
-        claimed_by: event.claimed_by,
-        claimed_at: event.claimed_at,
-      } : null);
-    } else if (event.type === 'acknowledged') {
-      // Incident acknowledged by responder
-      setSosData((prev) => prev ? {
-        ...prev,
-        status: event.status,
-        acknowledged_by: event.acknowledged_by,
-        acknowledged_at: event.timestamp || event.acknowledged_at,
-      } : null);
-    } else if (event.type === 'location_update') {
-      // Citizen's own location updated
-      setSosData((prev) => prev ? {
-        ...prev,
-        lat: event.lat,
-        lng: event.lng,
-      } : null);
-    } else if (event.type === 'heartbeat') {
-      // Connection liveness - no state update needed
+      setTeamLoading(false);
       return;
     }
-  }, [teamDetails, loadTeamDetails, setPhase, setSosStatus, setActiveSOS]);
+    setTeamLoading(true);
+    fetchSOSTeam(sosData.id)
+      .then((data) => {
+        if (!current) return;
+        if (data?.team?.id !== sosData.assigned_team_id) throw new Error('Assignment changed');
+        setTeamDetails(data);
+      })
+      .catch(() => {
+        if (current) {
+          setTeamDetails(null);
+          setTeamError(true);
+        }
+      })
+      .finally(() => { if (current) setTeamLoading(false); });
+    return () => { current = false; };
+  }, [sosData]);
 
-  // Connect to SSE when SOS is active
+  useEffect(() => {
+    if (!team?.updated_at || stale) return;
+    const timer = setTimeout(() => tick(n => n + 1), Math.max(0, parseTimestamp(team.updated_at).getTime() + 300001 - Date.now()));
+    return () => clearTimeout(timer);
+  }, [team?.updated_at, stale]);
+
+  // Events are refresh hints only. Polling remains available without a stream.
+  const handleSSEMessage = useCallback((event) => {
+    if (event.type !== 'heartbeat' && event.sos_id === incidentId) loadMySOS();
+  }, [incidentId, loadMySOS]);
+
   const { isConnected: sseConnected } = useSSE(
-    sosData?.id ? `/api/sos/${sosData.id.replace('sos-', '')}/events` : '',
-    {
-      enabled: phase === 'active' && !!sosData?.id,
-      onMessage: handleSSEMessage,
-      onError: (err) => console.warn('SOS SSE error:', err),
-    }
+    incidentId ? `${sosPath(incidentId)}/events` : '',
+    { enabled: phase === 'active' && !!incidentId, onMessage: handleSSEMessage }
   );
+
+  const cancelHold = useCallback(() => {
+    if (holdTimer.current) { clearInterval(holdTimer.current); holdTimer.current = null; }
+    // Background tabs can throttle interval callbacks. Decide completion from
+    // the actual elapsed hold time so a full 2-second press still advances.
+    const elapsed = holdStart.current ? Date.now() - holdStart.current : 0;
+    holdStart.current = 0;
+    setHolding(false);
+    setHoldProgress(0);
+    if (elapsed >= 2000) setPhase('confirm');
+  }, []);
 
   const startHold = () => {
     if (phase !== 'idle') return;
     setHolding(true);
     setHoldProgress(0);
-    const start = Date.now();
+    holdStart.current = Date.now();
     const duration = 2000;
-    const t = setInterval(() => {
-      const p = Math.min(100, ((Date.now() - start) / duration) * 100);
+    if (holdTimer.current) clearInterval(holdTimer.current);
+    holdTimer.current = setInterval(() => {
+      const elapsed = Date.now() - holdStart.current;
+      const p = Math.min(100, (elapsed / duration) * 100);
       setHoldProgress(p);
-      if (p >= 100) {
-        clearInterval(t);
+      if (elapsed >= duration) {
+        clearInterval(holdTimer.current);
+        holdTimer.current = null;
+        holdStart.current = 0;
         setHolding(false);
         setHoldProgress(0);
         setPhase('confirm');
       }
     }, 50);
-    setHoldTimer(t);
   };
 
-  const cancelHold = () => {
-    if (holdTimer) { clearInterval(holdTimer); setHoldTimer(null); }
-    setHolding(false);
-    setHoldProgress(0);
-  };
-
-  // Location source labels for display
-  const locationSourceLabels = {
-    gps: { label: 'GPS (live)', color: 'text-emerald-400', bg: 'bg-emerald-900/30' },
-    stored: { label: 'Stored location', color: 'text-amber-400', bg: 'bg-amber-900/30' },
-    manual: { label: 'Manually confirmed', color: 'text-blue-400', bg: 'bg-blue-900/30' },
-  };
+  // A release outside the button still ends the hold. This relies on window
+  // events rather than onMouseLeave so a status update shifting the button
+  // under the pointer cannot cancel an intentional emergency hold.
+  useEffect(() => {
+    if (!holding) return undefined;
+    window.addEventListener('mouseup', cancelHold);
+    window.addEventListener('touchend', cancelHold);
+    return () => {
+      window.removeEventListener('mouseup', cancelHold);
+      window.removeEventListener('touchend', cancelHold);
+    };
+  }, [holding, cancelHold]);
 
   const handleConfirm = async () => {
+    if (phase !== 'confirm' || !isValidLatLng(location?.lat, location?.lng)) return;
+    const {lat, lng} = location;
     setPhase('sending');
-    setSosStatus('sending');
     setError(null);
-    setLocationError(null);
-    setLocationAccuracy(null);
-    setLocationConfirmed(false);
-
-    let lat, lng;
-    let usedGPS = false;
-    let source = null;
-
-    // 1. Try GPS first
-    if (navigator.geolocation) {
-      try {
-        const pos = await new Promise((res, rej) =>
-          navigator.geolocation.getCurrentPosition(res, rej, { timeout: 8000, enableHighAccuracy: true })
-        );
-        lat = pos.coords.latitude;
-        lng = pos.coords.longitude;
-        setLocationAccuracy(pos.coords.accuracy);
-        usedGPS = true;
-        source = 'gps';
-      } catch (err) {
-        console.warn('GPS location failed:', err.message);
-      }
-    }
-
-    // 2. If GPS failed, try manual location if user already picked one
-    if (!usedGPS && manualLocation) {
-      lat = manualLocation.lat;
-      lng = manualLocation.lng;
-      source = 'manual';
-      setLocationError('Using manually confirmed location.');
-    }
-
-    // 3. Fallback to stored user location
-    if (!usedGPS && !manualLocation && userLocation?.lat && userLocation?.lng) {
-      lat = userLocation.lat;
-      lng = userLocation.lng;
-      source = 'stored';
-      setLocationError('Using stored location. GPS unavailable or permission denied.');
-    }
-
-    // 4. If no location available at all, block submission
-    if (lat === undefined || lng === undefined) {
-      setError('Unable to determine your location. Please enable GPS or select a location manually.');
-      setPhase('error');
-      setSosStatus(null);
-      setShowManualPicker(true);
-      return;
-    }
-
-    setLocationSource(source);
-    setLocationConfirmed(true);
-
-    // Validate coordinates
-    if (lat < -90 || lat > 90 || lng < -180 || lng > 180) {
-      setError('Invalid location coordinates. Please try again.');
-      setPhase('error');
-      setSosStatus(null);
-      return;
-    }
-
+    setSosStatus('sending');
     try {
-      const result = await sendSOS({ lat, lng, message: situation || 'Emergency SOS triggered via Raksha AI' });
-      setSosData(result);
-      setActiveSOS(result);
-      setSosStatus('active');
-      setPhase('active');
-      fetchMySOS().then(setMySOS).catch(() => {});
+      const result = await sendSOS({ 
+        lat, 
+        lng, 
+        message: situation || 'Emergency SOS triggered via Raksha AI',
+        emergency_type: emergencyType || undefined,
+        priority: priority ? parseInt(priority) : undefined,
+      });
+      setLocation(null);
+      showIncident(result);
+      loadMySOS();
     } catch (err) {
+      if (err.response?.status === 409) {
+        setError('An open SOS already exists nearby. No duplicate was created.');
+        setPhase('idle');
+        setSosStatus(null);
+        await loadMySOS();
+        return;
+      }
       const msg = err.response?.data?.detail || err.message || 'SOS submission failed. Please try again.';
       setError(typeof msg === 'object' ? msg.message || 'SOS submission failed.' : msg);
       setPhase('error');
@@ -280,52 +257,29 @@ export default function SOS() {
     }
   };
 
-  const handleMapClick = (e) => {
-    const { lat, lng } = e.latlng;
-    setManualLocation({ lat, lng });
-    setShowManualPicker(true);
-    if (mapRef.current) {
-      mapRef.current.leafletElement.setView([lat, lng], 15);
-    }
-  };
-
-  const handleConfirmManualLocation = () => {
-    if (manualLocation) {
-      setLocationConfirmed(true);
-      setLocationSource('manual');
-      setShowManualPicker(false);
-      // Trigger handleConfirm again with manual location
-      handleConfirm();
-    }
-  };
-
-  const handleRetryGPS = () => {
-    setManualLocation(null);
-    setShowManualPicker(false);
-    handleConfirm();
-  };
-
-  const handleUseStoredLocation = () => {
-    if (userLocation?.lat && userLocation?.lng) {
-      setManualLocation(null);
-      setShowManualPicker(false);
-      handleConfirm();
-    }
-  };
-
   const handleCancel = async () => {
-    if (sosData?.id) {
-      try { await cancelSOS(sosData.id); } catch { /* ignore */ }
+    if (cancelling || !incidentId) return;
+    setCancelling(true);
+    setCancelError(null);
+    try {
+      const result = await cancelSOS(incidentId, sosData.status);
+      if (result?.success !== true || result.status !== 'cancelled') {
+        throw new Error('Unconfirmed cancellation');
+      }
+      closeIncident(incidentId, result.status);
+    } catch (err) {
+      const detail = err.response?.data?.detail;
+      setCancelError(typeof detail === 'string'
+        ? `${tr('ui.cancellationWasNotConfirmed')} ${tr(detail)}`
+        : 'Cancellation was not confirmed. Check your connection and retry.');
+    } finally {
+      // A lost response can still mean the server committed the cancellation.
+      await loadMySOS();
+      setCancelling(false);
     }
-    setPhase('idle');
-    setSosStatus(null);
-    setActiveSOS(null);
-    setSosData(null);
-    setError(null);
-    fetchMySOS().then(setMySOS).catch(() => {});
   };
 
-  const existingActive = mySOS.find((s) => s.status === 'active' || s.status === 'responding' || s.status === 'acknowledged');
+  const latest = mySOS[0];
   const stepIndex = getStepIndex(sosData?.status || (phase === 'active' ? 'active' : null));
 
   return (
@@ -333,7 +287,7 @@ export default function SOS() {
       {/* Emergency header */}
       <div className="bg-red-600 text-white px-4 py-2.5 flex items-center justify-center gap-3">
         <span className="w-2 h-2 bg-red-500 rounded-full animate-pulse" />
-        <span className="text-sm font-semibold">Emergency SOS — Help is available 24/7 — Call 112 for immediate assistance</span>
+        <span className="text-sm font-semibold">{tr('ui.emergencyInstructions')}</span>
       </div>
 
       <div className="page-inner-sm">
@@ -343,136 +297,42 @@ export default function SOS() {
           <div className="lg:col-span-3 space-y-4">
             <div>
               <div className="flex items-center gap-2 mb-1">
-                <h1 className="page-title mb-0">Emergency SOS</h1>
+                <h1 className="page-title mb-0">{tr('ui.emergencySos')}</h1>
                 {phase === 'active' && sosData?.id && (
                   <span className={`badge ${sseConnected ? 'badge-safe bg-emerald-100 text-emerald-700 border-emerald-200' : 'badge-warning bg-amber-100 text-amber-700 border-amber-200'} flex items-center gap-1`}>
                     {sseConnected ? (
                       <>
                         <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                        Live
+                        {tr('ui.live')}
                       </>
                     ) : (
                       <>
                         <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse" />
-                        Reconnecting
+                        {tr('ui.polling')}
                       </>
                     )}
                   </span>
                 )}
               </div>
-              <p className="page-subtitle">Press and hold the button below to send an emergency alert to rescue teams.</p>
+              <p className="page-subtitle">{tr('ui.sosStatusRefreshesEvery20Seconds')}</p>
+              <button className="btn btn-secondary btn-sm mt-2" onClick={loadMySOS} disabled={sosLoading || cancelling}>{tr('ui.refreshStatus')}</button>
             </div>
 
-            {/* Existing active SOS warning */}
-            {existingActive && phase === 'idle' && (
-              <div className="alert-banner-warning">
-                <svg className="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-                </svg>
-                <div className="flex-1">
-                  <span className="font-semibold">You have an active SOS request.</span>
-                  <span className="text-amber-400 ml-1">Please do not send a duplicate.</span>
-                </div>
-              </div>
+            {error && phase !== 'error' && <p role="status" className="alert-banner-info">{tr(error)}</p>}
+            {historyError && (
+              <p role="status" className="alert-banner-warning">{tr('ui.statusRefreshFailedAnyDisplayedIncidentInformation')}</p>
+            )}
+            {phase === 'idle' && latest && !isOpenSOS(latest) && (
+              <p role="status" className={latest.status === 'resolved' ? 'alert-banner-success' : 'alert-banner-info'}>
+                {tr('ui.request')} {latest.id} · {tr(latest.status === 'resolved' ? 'Resolution confirmed' : latest.status)}
+              </p>
             )}
 
-            {/* Location status */}
-            {(locationError || locationAccuracy || locationSource) && phase !== 'active' && (
-              <div className={`alert-banner-${locationError ? 'warning' : locationSource ? 'info' : 'info'} mb-4`}>
-                <svg className="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-                </svg>
-                <div className="flex-1">
-                  {locationError && <span className="font-semibold">{locationError}</span>}
-                  {locationAccuracy && !locationError && (
-                    <span className="font-semibold">GPS location acquired (accuracy: ~{Math.round(locationAccuracy)}m)</span>
-                  )}
-                  {locationSource && locationConfirmed && (
-                    <>
-                      {locationError && <span className="mr-2">·</span>}
-                      <span className={`font-semibold ${locationSourceLabels[locationSource]?.color}`}>
-                        Location source: {locationSourceLabels[locationSource]?.label}
-                      </span>
-                    </>
-                  )}
-                </div>
-                {showManualPicker && (
-                  <div className="ml-4 flex-shrink-0">
-                    <button onClick={() => setShowManualPicker(false)}
-                      className="btn btn-ghost btn-sm text-xs">Close Map</button>
-                  </div>
-                )}
-              </div>
+            {phase !== 'active' && phase !== 'sending' && (
+              <LocationPicker value={location} onChange={setLocation} autoLocate={phase === 'confirm'} />
             )}
-
-            {/* Manual Location Picker */}
-            {showManualPicker && (
-              <div className="card p-4 mb-4 animate-fade-in">
-                <div className="flex items-center justify-between mb-3">
-                  <h3 className="font-semibold text-rs-text">Select Location Manually</h3>
-                  <span className="text-xs text-rs-text-4">Tap map to set location, then confirm</span>
-                </div>
-                <div style={{ height: '280px' }}>
-                  <MapView
-                    ref={mapRef}
-                    center={manualLocation ? [manualLocation.lat, manualLocation.lng] : (userLocation?.lat && userLocation?.lng ? [userLocation.lat, userLocation.lng] : [22.5, 82.0])}
-                    zoom={manualLocation ? 15 : (userLocation?.lat && userLocation?.lng ? 13 : 5)}
-                    onZoneClick={handleMapClick}
-                    markers={manualLocation ? [{
-                      lat: manualLocation.lat,
-                      lng: manualLocation.lng,
-                      popup: (
-                        <div className="text-xs">
-                          <p className="font-bold text-blue-500 mb-1">Selected Location</p>
-                          <p>{manualLocation.lat.toFixed(6)}°, {manualLocation.lng.toFixed(6)}°</p>
-                        </div>
-                      ),
-                      color: 'blue'
-                    }] : []}
-                    showLayers={[]}
-                    className="rounded-lg"
-                    height="100%"
-                  />
-                </div>
-                {manualLocation && (
-                  <div className="flex gap-3 mt-3 pt-3 border-t border-rs-border">
-                    <button onClick={handleConfirmManualLocation} className="btn btn-primary flex-1">
-                      Confirm Location
-                    </button>
-                    <button onClick={() => { setManualLocation(null); setShowManualPicker(false); }}
-                      className="btn btn-secondary flex-1">Clear</button>
-                  </div>
-                )}
-              </div>
-            )}
-
-            {/* Location unavailable actions */}
-            {!locationSource && !showManualPicker && phase === 'idle' && (
-              <div className="alert-banner-warning mb-4">
-                <svg className="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-                </svg>
-                <div className="flex-1">
-                  <span className="font-semibold">Location unavailable</span>
-                  <span className="ml-2 text-rs-text-3">GPS not available and no stored location found.</span>
-                </div>
-                <div className="flex gap-2 ml-4">
-                  <button onClick={handleRetryGPS} className="btn btn-sm bg-blue-600 text-white hover:bg-blue-700">
-                    <svg className="w-3.5 h-3.5 mr-1" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
-                    </svg>
-                    Retry GPS
-                  </button>
-                  {userLocation?.lat && userLocation?.lng && (
-                    <button onClick={handleUseStoredLocation} className="btn btn-sm bg-amber-600 text-white hover:bg-amber-700">
-                      Use Stored Location
-                    </button>
-                  )}
-                  <button onClick={() => setShowManualPicker(true)} className="btn btn-sm bg-rs-blue text-white hover:bg-rs-blue-dark">
-                    Select Manually
-                  </button>
-                </div>
-              </div>
+            {phase === 'active' && sosData && (
+              <p className="text-sm text-rs-text-2 mb-3">{tr('ui.sosLocation')} {sosData.lat}, {sosData.lng}</p>
             )}
 
             {/* Error state */}
@@ -482,10 +342,10 @@ export default function SOS() {
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
                 </svg>
                 <div className="flex-1">
-                  <p className="font-semibold">SOS Failed</p>
-                  <p className="text-sm text-red-400 mt-0.5">{error}</p>
+                  <p className="font-semibold">{tr('ui.sosFailed')}</p>
+                  <p className="text-sm text-red-400 mt-0.5">{tr(error)}</p>
                 </div>
-                <button onClick={() => setPhase('idle')} className="btn btn-sm bg-red-600 text-white hover:bg-red-700">Retry</button>
+                <button onClick={() => setPhase('idle')} className="btn btn-sm bg-red-600 text-white hover:bg-red-700">{tr('ui.retry')}</button>
               </div>
             )}
 
@@ -500,11 +360,10 @@ export default function SOS() {
                       <button
                         onMouseDown={startHold}
                         onMouseUp={cancelHold}
-                        onMouseLeave={cancelHold}
                         onTouchStart={startHold}
                         onTouchEnd={cancelHold}
                         disabled={phase === 'confirm'}
-                        aria-label="Hold to send emergency SOS"
+                        aria-label={tr('ui.holdToSendEmergencySos')}
                         className={`relative w-32 h-32 rounded-full font-rajdhani font-bold text-white flex flex-col items-center justify-center select-none transition-transform
                           ${holding ? 'scale-95' : 'hover:scale-105'}
                           ${phase === 'confirm' ? 'bg-red-700' : 'bg-red-600 hover:bg-red-700'}
@@ -526,12 +385,12 @@ export default function SOS() {
                           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9" />
                         </svg>
                         <span className="text-sm font-bold relative z-10 tracking-widest">
-                          {holding ? 'HOLD...' : 'SOS'}
+                          {holding ? tr('ui.hold') : 'SOS'}
                         </span>
                       </button>
                     </div>
                     <p className="text-xs text-rs-text-3 text-center">
-                      {holding ? `Hold for ${Math.ceil((100 - holdProgress) / 50)}s more…` : 'Press and hold for 2 seconds'}
+                      {holding ? `${tr('ui.sMore')}: ${Math.ceil((100 - holdProgress) / 50)}` : tr('ui.pressAndHoldFor2Seconds')}
                     </p>
                   </div>
                 ) : phase === 'sending' ? (
@@ -543,8 +402,8 @@ export default function SOS() {
                       </svg>
                     </div>
                     <div className="text-center">
-                      <p className="font-semibold text-rs-text">Sending SOS…</p>
-                      <p className="text-xs text-rs-text-3">Getting your location and contacting responders</p>
+                      <p className="font-semibold text-rs-text">{tr('ui.sendingSos')}</p>
+                      <p className="text-xs text-rs-text-3">{tr('ui.sendingYourConfirmedLocationToResponders')}</p>
                     </div>
                   </div>
                 ) : phase === 'active' ? (
@@ -556,8 +415,8 @@ export default function SOS() {
                       </svg>
                     </div>
                     <div className="text-center">
-                      <p className="font-rajdhani font-bold text-lg text-red-600">SOS Signal Active</p>
-                      <p className="text-xs text-rs-text-3">Rescue teams have been notified with your location</p>
+                      <p className="font-rajdhani font-bold text-lg text-red-600">{tr('ui.sosSignalActive')}</p>
+                      <p className="text-xs text-rs-text-3">{tr('ui.request')} {incidentId} · {tr(sosData?.status)}</p>
                     </div>
                   </div>
                 ) : null}
@@ -565,14 +424,14 @@ export default function SOS() {
                 {/* Confirm Dialog */}
                 {phase === 'confirm' && (
                   <div className="w-full border border-red-800/50 bg-red-900/20 rounded-lg p-4 animate-fade-in">
-                    <p className="font-semibold text-rs-text text-sm mb-1">Confirm Emergency SOS?</p>
-                    <p className="text-xs text-rs-text-3 mb-4">Your GPS location will be shared with rescue teams. Only send if you are in a genuine emergency.</p>
+                    <p className="font-semibold text-rs-text text-sm mb-1">{tr('ui.confirmEmergencySos')}</p>
+                    <p className="text-xs text-rs-text-3 mb-4">{tr('ui.rescueTeamsReceiveYourSosLocationRouting')}</p>
                     <div className="flex gap-3">
-                      <button onClick={handleConfirm} className="btn btn-danger flex-1">
-                        Send SOS Now
+                      <button disabled={!location} onClick={handleConfirm} className="btn btn-danger flex-1">
+                        {tr('ui.sendSosNow')}
                       </button>
                       <button onClick={() => setPhase('idle')} className="btn btn-secondary flex-1">
-                        Cancel
+                        {tr('core.cancel')}
                       </button>
                     </div>
                   </div>
@@ -598,46 +457,102 @@ export default function SOS() {
                             )}
                           </div>
                           <div>
-                            <p className={`text-sm font-semibold ${i <= stepIndex ? 'text-rs-text' : 'text-rs-text-4'}`}>{step.label}</p>
-                            {i === stepIndex && <p className="text-xs text-rs-text-3">{step.desc}</p>}
+                            <p className={`text-sm font-semibold ${i <= stepIndex ? 'text-rs-text' : 'text-rs-text-4'}`}>{tr(step.label)}</p>
+                            {i === stepIndex && <p className="text-xs text-rs-text-3">{tr(step.desc)}</p>}
                           </div>
                         </div>
                       ))}
                     </div>
 
                     {/* Assigned Team Details */}
-                    {teamDetails && teamDetails.assigned && teamDetails.team && (
+                    {sosData?.acknowledged_at && (
+                      <p className="mt-3 text-sm text-rs-text-2">
+                        {tr('ui.acknowledgedByResponder')} {sosData.claimed_by ?? ''} · {formatAbsoluteTime(sosData.acknowledged_at)}
+                      </p>
+                    )}
+                    {teamError && <p className="alert-banner-warning">{tr('ui.team2')}{sosData?.assigned_team_id} {tr('ui.assignedTeamDetailsUnavailable')}</p>}
+                    {teamDetails?.team && teamDetails.team.id === sosData?.assigned_team_id && (
                       <div className="mt-4 p-4 bg-emerald-900/20 border border-emerald-800/50 rounded-lg animate-fade-in">
                         <div className="flex items-center gap-2 mb-2">
                           <svg className="w-4 h-4 text-emerald-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z" />
                           </svg>
-                          <span className="font-semibold text-emerald-400">Rescue Team Assigned</span>
+                          <span className="font-semibold text-emerald-400">{tr('ui.rescueTeamAssigned')}</span>
                         </div>
                         <div className="space-y-1 text-sm">
-                          <p><span className="font-medium text-rs-text">Team:</span> <span className="text-rs-text-2">{teamDetails.team.name}</span></p>
-                          <p><span className="font-medium text-rs-text">Agency:</span> <span className="text-rs-text-2">{teamDetails.team.agency}</span></p>
-                          <p><span className="font-medium text-rs-text">Members:</span> <span className="text-rs-text-2">{teamDetails.team.members}</span></p>
-                          <p><span className="font-medium text-rs-text">Status:</span> <span className={`badge ${teamDetails.team.status === 'active' ? 'badge-safe' : teamDetails.team.status === 'responding' ? 'badge-warning' : 'badge-neutral'}`}>{teamDetails.team.status}</span></p>
+                          <p><span className="font-medium text-rs-text">{tr('ui.team4')}</span> <span className="text-rs-text-2">{teamDetails.team.name}</span></p>
+                          <p><span className="font-medium text-rs-text">{tr('ui.agency2')}</span> <span className="text-rs-text-2">{teamDetails.team.agency}</span></p>
+                          <p><span className="font-medium text-rs-text">{tr('ui.members3')}</span> <span className="text-rs-text-2">{teamDetails.team.members}</span></p>
+                          <p><span className="font-medium text-rs-text">{tr('ui.status')}</span> <span className={`badge ${teamDetails.team.status === 'active' ? 'badge-safe' : teamDetails.team.status === 'responding' ? 'badge-warning' : 'badge-neutral'}`}>{tr(teamDetails.team.status)}</span></p>
                           {teamDetails.team.current_task && (
-                            <p><span className="font-medium text-rs-text">Task:</span> <span className="text-rs-text-2">{teamDetails.team.current_task}</span></p>
+                            <p><span className="font-medium text-rs-text">{tr('ui.task')}</span> <span className="text-rs-text-2">{teamDetails.team.current_task}</span></p>
                           )}
-                          {teamDetails.team.lat && teamDetails.team.lng && (
-                            <p className="text-xs text-rs-text-3">Location shared (team is actively responding)</p>
-                          )}
+                          {hasFix ? (
+                            <>
+                              <p className="text-xs text-rs-text-2">{tr('ui.teamMemberGps')} {team.lat.toFixed(6)}, {team.lng.toFixed(6)}
+                                {team.accuracy != null && ` · ±${Math.round(team.accuracy)} m`} {tr('ui.updated4')} {formatAbsoluteTime(team.updated_at)}</p>
+                              {teamRoute && <p className="text-xs text-rs-text-2 mt-1">
+                                {teamRoute.distance_km} {tr('ui.kmToSosOsrmRoadRoute')}
+                                {teamRoute.vehicle_time_min != null && ` ${tr('ui.estimatedDrive2')} ${teamRoute.vehicle_time_min} min`}
+                              </p>}
+                              {teamRouteLoading && <p className="text-xs text-rs-text-3">{tr('ui.calculatingRoute')}</p>}
+                              {routeError && <p className="text-xs text-amber-400">{tr(routeError)}{' '}
+                                <button className="btn btn-ghost btn-sm" onClick={() => retryRoute(n => n + 1)}>{tr('ui.retryRoute')}</button>
+                              </p>}
+                            </>
+                          ) : <p className="text-xs text-amber-400">{stale ? tr('ui.staleTeamLocationNoRecentGpsFix') : tr('ui.teamLocationUnavailable')}</p>}
                         </div>
+
+                        {hasFix && isValidLatLng(sosData.lat, sosData.lng) && (
+                          <div className="mt-3" style={{ height: '200px' }}>
+                            <MapView
+                              center={[sosData.lat, sosData.lng]}
+                              zoom={14}
+                              markers={[
+                                {
+                                  lat: sosData.lat,
+                                  lng: sosData.lng,
+                                  id: 'citizen',
+                                  color: 'red',
+                                  popup: (
+                                    <div className="text-xs">
+                                      <p className="font-bold text-red-500 mb-1">{tr('ui.sosLocation2')}</p>
+                                      <p>{tr('ui.sosIncidentSite')}</p>
+                                    </div>
+                                  ),
+                                },
+                                {
+                                  lat: teamDetails.team.lat,
+                                  lng: teamDetails.team.lng,
+                                  id: 'team',
+                                  color: 'team',
+                                  popup: (
+                                    <div className="text-xs">
+                                      <p className="font-bold text-emerald-600 mb-1">{tr('ui.rescueTeam')}</p>
+                                      <p>{teamDetails.team.name}</p>
+                                    </div>
+                                  ),
+                                },
+                              ]}
+                              evacuationRoute={teamRoute?.path ?? null}
+                              fitPoints={[[sosData.lat, sosData.lng], [team.lat, team.lng]]}
+                              showLayers={[]}
+                              height="100%"
+                            />
+                          </div>
+                        )}
                       </div>
                     )}
 
-                    {teamDetails && !teamDetails.assigned && (
+                    {!sosData?.assigned_team_id && (
                       <div className="mt-4 p-4 bg-amber-900/20 border border-amber-800/50 rounded-lg animate-fade-in">
                         <div className="flex items-center gap-2 mb-2">
                           <svg className="w-4 h-4 text-amber-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
                           </svg>
-                          <span className="font-semibold text-amber-400">Awaiting Team Assignment</span>
+                          <span className="font-semibold text-amber-400">{tr('ui.awaitingTeamAssignment')}</span>
                         </div>
-                        <p className="text-sm text-rs-text-3">Your SOS has been acknowledged. A responder is working on assigning a rescue team.</p>
+                        <p className="text-sm text-rs-text-3">{sosData?.status === 'active' ? tr('ui.waitingForAResponderToAcknowledgeYour') : tr('ui.noTeamAssignmentConfirmedYet')}</p>
                       </div>
                     )}
 
@@ -648,48 +563,87 @@ export default function SOS() {
                             <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"/>
                             <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/>
                           </svg>
-                          <span>Loading team details...</span>
+                          <span>{tr('ui.loadingTeamDetails')}</span>
                         </div>
                       </div>
                     )}
 
-                      <button onClick={handleCancel}
+                    {cancelError && (
+                      <p role="alert" className="alert-banner-critical mt-4">{tr(cancelError)}</p>
+                    )}
+                    <button onClick={handleCancel} disabled={cancelling}
                         className="btn w-full mt-4 bg-emerald-900/20 text-emerald-400 border border-emerald-800/50 hover:bg-emerald-800/30 text-sm">
                       <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
                       </svg>
-                      I am safe — Cancel SOS
+                      {cancelling ? tr('ui.cancelling') : cancelError ? tr('ui.retryCancellation') : tr('ui.iAmSafeCancelSos')}
                     </button>
                   </div>
                 )}
               </div>
 
-              {/* Situation input */}
+              {/* Emergency Type & Priority */}
               {(phase === 'idle' || phase === 'error') && (
                 <div className="mt-5 pt-4 border-t border-rs-border">
-                  <label className="label" htmlFor="situation">Describe your situation (optional)</label>
+                  <div className="grid grid-cols-2 gap-4 mb-4">
+                    <div>
+                      <label className="label" htmlFor="emergency_type">{tr('ui.emergencyType')}</label>
+                      <select
+                        id="emergency_type"
+                        value={emergencyType}
+                        onChange={(e) => setEmergencyType(e.target.value)}
+                        className="select"
+                      >
+                        <option value="">{tr('ui.selectTypeOptional')}</option>
+                        <option value="medical">{tr('ui.medical')}</option>
+                        <option value="fire">{tr('ui.fire')}</option>
+                        <option value="flood">{tr('core.flood')}</option>
+                        <option value="earthquake">{tr('core.earthquake')}</option>
+                        <option value="crime">{tr('ui.crimeSafety')}</option>
+                        <option value="other">{tr('ui.other')}</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="label" htmlFor="priority">{tr('ui.priority')}</label>
+                      <select
+                        id="priority"
+                        value={priority}
+                        onChange={(e) => setPriority(e.target.value ? parseInt(e.target.value) : '')}
+                        className="select"
+                      >
+                        <option value="">{tr('ui.selectPriorityOptional')}</option>
+                        <option value="1">{tr('ui.n1CriticalLifeThreatening')}</option>
+                        <option value="2">{tr('ui.n2HighUrgent')}</option>
+                        <option value="3">{tr('ui.n3MediumSoon')}</option>
+                        <option value="4">{tr('ui.n4LowMonitoring')}</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  {/* Situation input */}
+                  <label className="label" htmlFor="situation">{tr('ui.describeYourSituationOptional')}</label>
                   <textarea
                     id="situation"
                     value={situation}
                     onChange={(e) => setSituation(e.target.value)}
-                    placeholder="e.g. Flood water entered our house. We are on second floor. 3 people including elderly person."
+                    placeholder={tr('ui.eGFloodWaterEnteredOurHouse')}
                     rows={3}
                     className="input resize-none text-sm"
                     maxLength={500}
                   />
-                  <p className="text-xs text-rs-text-4 mt-1">{situation.length}/500 characters</p>
+                  <p className="text-xs text-rs-text-4 mt-1">{situation.length}/500 {tr('ui.n500Characters')}</p>
                 </div>
               )}
             </div>
 
             {/* SMS Fallback */}
             <div className="card p-4 border-amber-800/50 bg-amber-900/20">
-              <h3 className="text-xs font-bold uppercase tracking-wide text-amber-400 mb-2">Offline / No Internet?</h3>
+              <h3 className="text-xs font-bold uppercase tracking-wide text-amber-400 mb-2">{tr('ui.offlineNoInternet')}</h3>
               <p className="text-xs text-amber-400 mb-3">
-                If you cannot send SOS online, you can share your coordinates via SMS or call 112 directly.
+                {tr('ui.ifYouCannotSendSosOnlineYou')}
               </p>
               <a href="tel:112" className="btn btn-sm bg-amber-600 text-white hover:bg-amber-700 no-underline w-full">
-                Call 112 — National Emergency
+                {tr('ui.call112NationalEmergency')}
               </a>
             </div>
           </div>
@@ -697,12 +651,12 @@ export default function SOS() {
           {/* Right — Emergency Contacts & Past SOS */}
           <div className="lg:col-span-2 space-y-4">
             <div className="card p-5">
-              <h2 className="section-title">Emergency Helplines</h2>
+              <h2 className="section-title">{tr('ui.emergencyHelplines')}</h2>
               <div className="space-y-2">
                 {EMERGENCY_CONTACTS.map((c) => (
                   <a key={c.number} href={`tel:${c.number}`}
                     className="flex items-center justify-between p-3 rounded-lg bg-rs-surface-2 hover:bg-rs-border/40 transition-colors no-underline group">
-                    <span className="text-sm font-medium text-rs-text-2 group-hover:text-rs-text">{c.name}</span>
+                    <span className="text-sm font-medium text-rs-text-2 group-hover:text-rs-text">{tr(c.name)}</span>
                     <span className="font-bold text-rs-blue font-mono text-sm">{c.number}</span>
                   </a>
                 ))}
@@ -711,26 +665,29 @@ export default function SOS() {
 
             {/* Past SOS */}
             <div className="card p-5">
-              <h2 className="section-title">My SOS History</h2>
+              <h2 className="section-title">{tr('ui.mySosHistory')}</h2>
               {sosLoading ? (
                 <div className="space-y-2">{[1,2].map(i => <div key={i} className="skeleton h-16 rounded-lg" />)}</div>
-              ) : mySOS.length === 0 ? (
+              ) : historyError && !mySOS.length ? <p>{tr('ui.historyUnavailable')}</p> : mySOS.length === 0 ? (
                 <div className="empty-state py-4">
-                  <p className="empty-state-title text-sm">No SOS history</p>
-                  <p className="empty-state-desc text-xs">Use SOS only in genuine emergencies.</p>
+                  <p className="empty-state-title text-sm">{tr('ui.noSosHistory')}</p>
+                  <p className="empty-state-desc text-xs">{tr('ui.useSosOnlyInGenuineEmergencies')}</p>
                 </div>
               ) : (
                 <div className="space-y-2">
-                  {mySOS.slice(0, 5).map((s) => (
+                  {mySOS.map((s) => (
                     <div key={s.id} className="p-3 rounded-lg bg-rs-surface-2 border border-rs-border">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs font-medium text-rs-text">SOS #{s.id?.slice(-6)}</span>
+                        <span className="text-xs font-medium text-rs-text">SOS #{s.id}</span>
                         <span className={`badge text-[10px] ${
                           s.status === 'active' ? 'badge-critical' :
                           s.status === 'responding' || s.status === 'acknowledged' ? 'badge-warning' :
                           s.status === 'resolved' ? 'badge-safe' : 'badge-neutral'
-                        }`}>{s.status}</span>
+                        }`}>{tr(s.status)}</span>
                       </div>
+                      {s.created_at && <p className="text-xs text-rs-text-3">{formatAbsoluteTime(s.created_at)}</p>}
+                      {s.assigned_team_id && <p className="text-xs text-rs-text-2">{tr('ui.team2')}{s.assigned_team_id}</p>}
+                      {s.failure_reason && <p className="text-xs text-rs-text-2">{tr(s.failure_reason)}</p>}
                       {s.message && <p className="text-xs text-rs-text-3 mt-1 truncate">{s.message}</p>}
                     </div>
                   ))}

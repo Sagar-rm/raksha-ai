@@ -80,13 +80,13 @@ class TwilioSMSProvider(BaseProvider):
                 "message_id": msg.sid,
                 "error": None,
             }
-        except Exception as e:
+        except Exception:
             return {
                 "sent": False,
                 "status": "failed",
                 "provider": "twilio",
                 "message_id": None,
-                "error": str(e),
+                "error": "SMS provider request failed.",
             }
 
 
@@ -118,15 +118,17 @@ class FCMPushProvider(BaseProvider):
                     json={"to": f"/topics/user-{user_id}", "notification": {"title": title, "body": body}},
                 )
                 if resp.status_code == 200:
-                    return {"sent": True, "status": "sent", "provider": "fcm", "message_id": resp.text, "error": None}
-                return {"sent": False, "status": "failed", "provider": "fcm", "message_id": None, "error": resp.text}
-        except Exception as e:
+                    message_id = resp.json().get("message_id")
+                    if message_id:
+                        return {"sent": True, "status": "sent", "provider": "fcm", "message_id": str(message_id), "error": None}
+                return {"sent": False, "status": "failed", "provider": "fcm", "message_id": None, "error": "Push request rejected."}
+        except Exception:
             return {
                 "sent": False,
                 "status": "failed",
                 "provider": "fcm",
                 "message_id": None,
-                "error": str(e),
+                "error": "Push provider request failed.",
             }
 
 

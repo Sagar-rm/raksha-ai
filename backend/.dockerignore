@@ -1,0 +1,16 @@
+.*
+venv
+env
+**/__pycache__
+**/*.pyc
+**/*.db*
+**/*.sqlite*
+**/*.dump
+**/*.log
+**/*.key
+**/*.pem
+**/.env*
+**/*credentials*
+**/secrets
+tests
+reports

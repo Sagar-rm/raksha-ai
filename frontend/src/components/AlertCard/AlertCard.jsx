@@ -1,4 +1,6 @@
-import { getTimeAgo, formatNumber } from '../../utils/riskCalculator';
+import { useTranslation } from '../../hooks/useTranslation';
+import { formatNumber } from '../../utils/riskCalculator';
+import RelativeTime from '../../components/RelativeTime/RelativeTime';
 
 const DISASTER_ICONS = {
   flood: '🌊', cyclone: '🌀', earthquake: '🔴', heatwave: '🔥', landslide: '⛰️',
@@ -12,9 +14,10 @@ const SEVERITY_CONFIG = {
 };
 
 export default function AlertCard({ alert, compact = false, onClick }) {
+  const tr = useTranslation();
   const config = SEVERITY_CONFIG[alert.severity] || SEVERITY_CONFIG.moderate;
   const icon = DISASTER_ICONS[alert.type] || '⚠️';
-  const timeDisplay = getTimeAgo(alert.onsetTime);
+  const timeDisplay = <RelativeTime timestamp={alert.onsetTime} />;
 
   return (
     <button
@@ -41,14 +44,14 @@ export default function AlertCard({ alert, compact = false, onClick }) {
           </p>
           <div className="flex items-center gap-1.5 flex-wrap">
             <span className={`badge ${config.badge} text-[10px]`}>
-              {alert.severity?.toUpperCase()}
+              {tr(alert.severity?.toUpperCase())}
             </span>
             <span className="text-[10px] font-mono text-rs-text-3">
               {timeDisplay}
             </span>
             {alert.affectedPopulation && (
               <span className="text-[10px] text-rs-text-3">
-                · {formatNumber(alert.affectedPopulation)} affected
+                · {formatNumber(alert.affectedPopulation)} {tr('ui.affected')}
               </span>
             )}
           </div>

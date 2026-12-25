@@ -1,4 +1,5 @@
-import { getTimeAgo } from '../../utils/riskCalculator';
+import { useTranslation } from '../../hooks/useTranslation';
+import RelativeTime from '../../components/RelativeTime/RelativeTime';
 
 const CROWD_SIGNALS = [
   { id: 1, text: 'paani aa gaya, ghar chhod ke bhaago — water has come, run from home', source: 'WhatsApp', location: 'Guwahati', time: new Date(Date.now() - 1200000).toISOString(), verified: true, lang: '🇮🇳' },
@@ -8,11 +9,12 @@ const CROWD_SIGNALS = [
 ];
 
 export default function CrowdIntelFeed() {
+  const tr = useTranslation();
   return (
     <div>
       <div className="flex items-center justify-between mb-2">
-        <p className="section-title mb-0">CROWD INTEL</p>
-        <span className="badge badge-info text-[10px]">📡 DEMO DATA</span>
+        <p className="section-title mb-0">{tr('ui.crowdIntel')}</p>
+        <span className="badge badge-info text-[10px]">{tr('ui.demoData')}</span>
       </div>
 
       <div className="flex flex-col gap-2">
@@ -25,9 +27,9 @@ export default function CrowdIntelFeed() {
               </span>
               <div className="flex items-center gap-1 flex-shrink-0">
                 {signal.verified ? (
-                  <span className="badge badge-safe text-[9px]">✓ VERIFIED</span>
+                  <span className="badge badge-safe text-[9px]">{tr('ui.verified')}</span>
                 ) : (
-                  <span className="text-[9px] text-rs-text-3 border border-rs-border rounded-full px-1.5 py-0.5 font-mono">UNVERIFIED</span>
+                  <span className="text-[9px] text-rs-text-3 border border-rs-border rounded-full px-1.5 py-0.5 font-mono">{tr('ui.unverified')}</span>
                 )}
               </div>
             </div>
@@ -38,7 +40,7 @@ export default function CrowdIntelFeed() {
             </p>
 
             <p className="text-[10px] font-mono text-rs-text-3">
-              {getTimeAgo(signal.time)}
+              <RelativeTime timestamp={signal.time} />
             </p>
           </div>
         ))}

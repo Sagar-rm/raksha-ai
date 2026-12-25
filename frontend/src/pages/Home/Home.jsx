@@ -1,5 +1,7 @@
+import { useTranslation } from '../../hooks/useTranslation';
 import { Link } from 'react-router-dom';
 import useAppStore from '../../store/useAppStore';
+import { LANGUAGES } from '../../constants/languages';
 
 const FEATURES = [
   {
@@ -8,8 +10,8 @@ const FEATURES = [
         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9.663 17h4.673M12 3v1m6.364 1.636l-.707.707M21 12h-1M4 12H3m3.343-5.657l-.707-.707m2.828 9.9a5 5 0 117.072 0l-.548.547A3.374 3.374 0 0014 18.469V19a2 2 0 11-4 0v-.531c0-.895-.356-1.754-.988-2.386l-.548-.547z" />
       </svg>
     ),
-    title: 'AI Prediction',
-    desc: 'Real-time disaster risk analysis across India using ASTRA Engine — combining weather, seismic, and terrain data.',
+    title: 'Risk assessment',
+    desc: 'The experimental score uses available data. Follow official warnings.',
   },
   {
     icon: (
@@ -37,7 +39,7 @@ const FEATURES = [
       </svg>
     ),
     title: 'Instant Alerts',
-    desc: 'Receive real-time warnings for floods, cyclones, earthquakes, and other disasters in your area.',
+    desc: 'Alerts depend on administrator updates and official feeds. Check official warnings directly.',
   },
 ];
 
@@ -65,21 +67,22 @@ const WORKFLOWS = [
 const PREPAREDNESS_TIPS = [
   { title: 'Build an emergency kit', text: 'Water, non-perishable food, torch, batteries, medicines, documents, and a phone charger for at least 72 hours.' },
   { title: 'Know your nearest shelter', text: 'Use the Shelter Finder to locate designated evacuation shelters near your home and workplace.' },
-  { title: 'Have a family plan', text: 'Agree on a meeting point and a 6-digit family group code so everyone can check in as safe.' },
+  { title: 'Have a family plan', text: 'Agree on a meeting point. Share the eight-character family code privately.' },
   { title: 'Stay informed', text: 'Monitor active alerts and the disaster risk map. Follow official government warnings and directives at all times.' },
   { title: 'Save emergency numbers', text: '112 (National Emergency), 108 (Ambulance), 101 (Fire), 100 (Police), 1078 (NDMA Helpline).' },
 ];
 
 const FAQS = [
   { q: 'How does SOS work?', a: 'Press and hold the SOS button to confirm, then submit. Your GPS location and message are sent to the backend, and responders can acknowledge and assign a rescue team. You can cancel the SOS once you are safe.' },
-  { q: 'What happens offline?', a: 'If you lose connectivity, the app shows an offline banner and emergency features are limited. You can still call 112 directly. Data syncs back when you reconnect.' },
+  { q: 'What happens offline?', a: 'You are offline. Emergency features are limited — call 112 for immediate help.' },
   { q: 'How do responders handle incidents?', a: 'Responders see the active incident queue, acknowledge SOS requests, assign a rescue team, and update the status until the incident is marked resolved.' },
-  { q: 'How are shelters shown?', a: 'Shelters come from verified location data. Markers are only shown when real latitude and longitude exist — we never invent locations.' },
-  { q: 'How does family privacy work?', a: 'Location sharing is consent-based. You only share your location when you check in with a family group, and family chat is device-local.' },
-  { q: 'Which features use demo data?', a: 'When the live backend is unavailable, the app runs in demo mode showing sample alerts, shelters, and risk data, clearly labelled as demo — not live.' },
+  { q: 'How are shelters shown?', a: 'Reference directory. Confirm availability with the shelter before travelling.' },
+  { q: 'How does family privacy work?', a: 'Location sharing is consent-based. You only share your location when you check in with a family group, and family chat is stored on the backend and synced to your group members.' },
+  { q: 'Does Raksha AI show simulated data?', a: 'Shelter details are reference information and require local verification.' },
 ];
 
 export default function Home() {
+  const tr = useTranslation();
   const isAuthenticated = useAppStore((s) => s.isAuthenticated);
   const activeAlerts = useAppStore((s) => s.activeAlerts);
   const criticalCount = activeAlerts.filter((a) => a.severity === 'critical').length;
@@ -92,50 +95,49 @@ export default function Home() {
           {criticalCount > 0 && (
             <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-red-900/20 border border-red-800/50 text-red-400 text-xs font-semibold mb-6">
               <span className="w-1.5 h-1.5 bg-red-600 rounded-full animate-pulse" />
-              {criticalCount} critical alert{criticalCount > 1 ? 's' : ''} active right now
+              {criticalCount} {tr('ui.criticalWeather')} {tr('ui.activeRightNow')}
             </div>
           )}
 
           <h1 className="font-rajdhani font-bold text-4xl sm:text-5xl lg:text-6xl text-rs-text leading-tight mb-4">
-            India's Emergency<br />
-            <span className="text-rs-blue">Preparedness Platform</span>
+            {tr('ui.indiaSEmergency')}<br />
+            <span className="text-rs-blue">{tr('ui.preparednessPlatform')}</span>
           </h1>
           <p className="text-lg text-rs-text-3 max-w-xl mx-auto mb-8 leading-relaxed">
-            AI-powered disaster warnings, real-time SOS, shelter discovery, and family safety tools — 
-            designed for every Indian citizen.
+            {tr('ui.aiPoweredDisasterPreparednessAndEmergencyResponse')}
           </p>
 
           <div className="flex flex-col sm:flex-row gap-3 justify-center">
             {isAuthenticated ? (
               <>
                 <Link to="/dashboard" className="btn btn-primary btn-lg no-underline">
-                  Go to Dashboard
+                  {tr('ui.goToDashboard')}
                   <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
                   </svg>
                 </Link>
                 <Link to="/sos" className="btn btn-danger btn-lg no-underline">
-                  SOS Emergency
+                  {tr('ui.sosEmergency')}
                 </Link>
               </>
             ) : (
               <>
                 <Link to="/register" className="btn btn-primary btn-lg no-underline">
-                  Get Started — It's Free
+                  {tr('ui.getStartedItSFree')}
                 </Link>
                 <Link to="/login" className="btn btn-secondary btn-lg no-underline">
-                  Sign In
+                  {tr('core.signIn')}
                 </Link>
               </>
             )}
           </div>
 
           <div className="flex items-center justify-center gap-4 mt-6 text-xs text-rs-text-4">
-            <span>Free for citizens</span>
+            <span>{tr('ui.freeForCitizens')}</span>
             <span>·</span>
-            <span>Works offline</span>
+            <span>{tr('ui.limitedOfflineAccess')}</span>
             <span>·</span>
-            <span>14 Indian languages</span>
+            <span>{LANGUAGES.length} {tr('ui.languageOptions')}</span>
           </div>
         </div>
       </section>
@@ -144,9 +146,9 @@ export default function Home() {
       {activeAlerts.length > 0 && (
         <section className="py-8 max-w-5xl mx-auto px-4 sm:px-6">
           <div className="flex items-center justify-between mb-4">
-            <h2 className="font-rajdhani font-bold text-lg text-rs-text">Active Alerts</h2>
+            <h2 className="font-rajdhani font-bold text-lg text-rs-text">{tr('core.activeAlerts')}</h2>
             <Link to="/alerts" className="text-sm text-rs-blue hover:text-rs-blue-dark font-medium no-underline">
-              View all →
+              {tr('ui.viewAll2')}
             </Link>
           </div>
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -159,7 +161,7 @@ export default function Home() {
                     alert.severity === 'high' ? 'badge-high' :
                     'badge-moderate'
                   }`}>
-                    {alert.severity}
+                    {tr(alert.severity)}
                   </span>
                 </div>
                 <p className="text-xs text-rs-text-3 mb-1">{alert.location}</p>
@@ -174,23 +176,22 @@ export default function Home() {
       <section className="py-10 max-w-5xl mx-auto px-4 sm:px-6">
         <div className="flex items-center justify-between mb-6">
           <div>
-            <h2 className="font-rajdhani font-bold text-2xl text-rs-text">Why Raksha AI</h2>
+            <h2 className="font-rajdhani font-bold text-2xl text-rs-text">{tr('ui.whyRakshaAi')}</h2>
             <p className="text-sm text-rs-text-3 mt-1">
-              Emergency response in India is fragmented. Raksha AI closes the gaps between citizens,
-              responders, and authorities when every minute counts.
+              {tr('ui.emergencyResponseInIndiaIsFragmentedRaksha')}
             </p>
           </div>
         </div>
         <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
           {[
             { title: 'Fragmented emergency information', text: 'Warnings, shelters, and helplines are scattered across sources. Raksha AI puts alerts, shelters, and SOS in one place.' },
-            { title: 'Delayed incident communication', text: 'SOS signals go directly to the responder queue with acknowledgement and status tracking, so help is not lost in transit.' },
+            { title: 'Delayed incident communication', text: 'Confirm your location and send a request to the responder queue. This does not guarantee dispatch.' },
             { title: 'Preparedness gaps', text: 'Risk maps, shelter locations, and family check-ins help households prepare before a disaster strikes.' },
-            { title: 'Hard-to-access safety information', text: 'VANI AI guidance is available in 14 Indian languages, so critical safety advice reaches more people.' },
+            { title: 'Hard-to-access safety information', text: 'Choose a preferred language for VANI replies. Translation quality can vary by language.' },
           ].map((item) => (
             <div key={item.title} className="card p-5">
-              <h3 className="font-semibold text-sm text-rs-text mb-2">{item.title}</h3>
-              <p className="text-xs text-rs-text-3 leading-relaxed">{item.text}</p>
+              <h3 className="font-semibold text-sm text-rs-text mb-2">{tr(item.title)}</h3>
+              <p className="text-xs text-rs-text-3 leading-relaxed">{tr(item.text)}</p>
             </div>
           ))}
         </div>
@@ -199,7 +200,7 @@ export default function Home() {
       {/* Features */}
       <section className="py-10 max-w-5xl mx-auto px-4 sm:px-6">
         <h2 className="font-rajdhani font-bold text-2xl text-rs-text text-center mb-8">
-          Built for Real Emergencies
+          {tr('ui.builtForRealEmergencies')}
         </h2>
         <div className="grid sm:grid-cols-2 gap-4">
           {FEATURES.map((f) => (
@@ -208,8 +209,8 @@ export default function Home() {
                 {f.icon}
               </div>
               <div>
-                <h3 className="font-semibold text-sm text-rs-text mb-1">{f.title}</h3>
-                <p className="text-xs text-rs-text-3 leading-relaxed">{f.desc}</p>
+                <h3 className="font-semibold text-sm text-rs-text mb-1">{tr(f.title)}</h3>
+                <p className="text-xs text-rs-text-3 leading-relaxed">{tr(f.desc)}</p>
               </div>
             </div>
           ))}
@@ -219,9 +220,9 @@ export default function Home() {
       {/* How Raksha AI Works */}
       <section className="py-10 max-w-5xl mx-auto px-4 sm:px-6 bg-rs-surface-2 border border-rs-border rounded-xl">
         <div className="text-center mb-8">
-          <h2 className="font-rajdhani font-bold text-2xl text-rs-text">How Raksha AI Works</h2>
+          <h2 className="font-rajdhani font-bold text-2xl text-rs-text">{tr('ui.howRakshaAiWorks')}</h2>
           <p className="text-sm text-rs-text-3 mt-1">
-            The supported incident lifecycle — from report to resolution.
+            {tr('ui.theSupportedIncidentLifecycleFromReportTo')}
           </p>
         </div>
         <div className="flex flex-col sm:flex-row gap-6 justify-center items-center text-center">
@@ -235,8 +236,8 @@ export default function Home() {
               <div className="w-10 h-10 rounded-full bg-rs-blue text-white flex items-center justify-center font-bold font-rajdhani text-lg">
                 {step.num}
               </div>
-              <h3 className="font-semibold text-sm text-rs-text">{step.title}</h3>
-              <p className="text-xs text-rs-text-3 leading-relaxed">{step.text}</p>
+              <h3 className="font-semibold text-sm text-rs-text">{tr(step.title)}</h3>
+              <p className="text-xs text-rs-text-3 leading-relaxed">{tr(step.text)}</p>
             </div>
           ))}
         </div>
@@ -245,17 +246,17 @@ export default function Home() {
       {/* Role Workflows */}
       <section className="py-10 max-w-5xl mx-auto px-4 sm:px-6">
         <div className="text-center mb-8">
-          <h2 className="font-rajdhani font-bold text-2xl text-rs-text">Role-Based Workflows</h2>
+          <h2 className="font-rajdhani font-bold text-2xl text-rs-text">{tr('ui.roleBasedWorkflows')}</h2>
           <p className="text-sm text-rs-text-3 mt-1">
-            What each role can do on Raksha AI.
+            {tr('ui.whatEachRoleCanDoOnRaksha')}
           </p>
         </div>
         <div className="grid sm:grid-cols-3 gap-4">
           {WORKFLOWS.map((w) => (
             <div key={w.role} className="card p-5">
-              <h3 className="font-semibold text-sm text-rs-text mb-2">{w.role}</h3>
-              <p className="text-xs text-rs-text-3 leading-relaxed mb-4">{w.desc}</p>
-              <Link to={w.to} className="btn btn-primary w-full no-underline text-xs">{w.label}</Link>
+              <h3 className="font-semibold text-sm text-rs-text mb-2">{tr(w.role)}</h3>
+              <p className="text-xs text-rs-text-3 leading-relaxed mb-4">{tr(w.desc)}</p>
+              <Link to={w.to} className="btn btn-primary w-full no-underline text-xs">{tr(w.label)}</Link>
             </div>
           ))}
         </div>
@@ -264,9 +265,9 @@ export default function Home() {
       {/* Emergency Preparedness */}
       <section className="py-10 max-w-5xl mx-auto px-4 sm:px-6">
         <div className="text-center mb-8">
-          <h2 className="font-rajdhani font-bold text-2xl text-rs-text">Be Prepared</h2>
+          <h2 className="font-rajdhani font-bold text-2xl text-rs-text">{tr('ui.bePrepared')}</h2>
           <p className="text-sm text-rs-text-3 mt-1">
-            Practical steps to protect yourself and your family before and during a disaster.
+            {tr('ui.practicalStepsToProtectYourselfAndYour')}
           </p>
         </div>
         <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -275,53 +276,49 @@ export default function Home() {
               <div className="w-8 h-8 rounded-lg bg-rs-blue text-white flex items-center justify-center font-bold text-sm mb-3 flex-shrink-0">
                 {i + 1}
               </div>
-              <h3 className="font-semibold text-sm text-rs-text mb-2">{tip.title}</h3>
-              <p className="text-xs text-rs-text-3 leading-relaxed">{tip.text}</p>
+              <h3 className="font-semibold text-sm text-rs-text mb-2">{tr(tip.title)}</h3>
+              <p className="text-xs text-rs-text-3 leading-relaxed">{tr(tip.text)}</p>
             </div>
           ))}
         </div>
         <div className="mt-8 card p-5 border-amber-800/50 bg-amber-900/20">
-          <h3 className="font-semibold text-sm text-amber-400 mb-2">Official Helplines</h3>
+          <h3 className="font-semibold text-sm text-amber-400 mb-2">{tr('ui.officialHelplines')}</h3>
           <p className="text-xs text-amber-300 leading-relaxed">
-            In any life-threatening emergency, call <strong className="text-amber-200">112</strong> (National Emergency) immediately.
-            Government warnings and official directives always take precedence over this application.
+            {tr('ui.inAnyLifeThreateningEmergencyCall')} <strong className="text-amber-200">112</strong> {tr('ui.nationalEmergencyImmediatelyGovernmentWarningsAndOfficial')}
           </p>
         </div>
       </section>
 
       {/* Safety, Privacy and Transparency */}
       <section className="py-10 max-w-5xl mx-auto px-4 sm:px-6 bg-rs-surface-2 border border-rs-border rounded-xl">
-        <h2 className="font-rajdhani font-bold text-2xl text-rs-text text-center mb-8">Safety, Privacy &amp; Transparency</h2>
+        <h2 className="font-rajdhani font-bold text-2xl text-rs-text text-center mb-8">{tr('ui.safetyPrivacyTransparency')}</h2>
         <div className="grid sm:grid-cols-2 gap-6">
           <div className="space-y-4">
             <div className="p-4 rounded-lg bg-rs-surface border border-rs-border">
-              <h3 className="font-semibold text-sm text-rs-text mb-2">Consent-based location sharing</h3>
+              <h3 className="font-semibold text-sm text-rs-text mb-2">{tr('ui.consentBasedLocationSharing')}</h3>
               <p className="text-xs text-rs-text-3 leading-relaxed">
-                Your GPS location is only shared when you explicitly submit an SOS or check in to a family group with consent.
-                Location is never shared without your action.
+                {tr('ui.locationMayBeSentToMapWeather')}
               </p>
             </div>
             <div className="p-4 rounded-lg bg-rs-surface border border-rs-border">
-              <h3 className="font-semibold text-sm text-rs-text mb-2">Data transparency</h3>
+              <h3 className="font-semibold text-sm text-rs-text mb-2">{tr('ui.dataTransparency')}</h3>
               <p className="text-xs text-rs-text-3 leading-relaxed">
-                Alerts, shelters, and risk data are labelled as live, demo, or local-only so you always know the source.
-                We never present sample data as live emergency information.
+                {tr('ui.alertsSheltersWeatherFloodAndRiskData')}
               </p>
             </div>
           </div>
           <div className="space-y-4">
             <div className="p-4 rounded-lg bg-rs-surface border border-rs-border">
-              <h3 className="font-semibold text-sm text-rs-text mb-2">Demo vs live</h3>
+              <h3 className="font-semibold text-sm text-rs-text mb-2">{tr('ui.liveVsUnavailable')}</h3>
               <p className="text-xs text-rs-text-3 leading-relaxed">
-                When the backend is unreachable, Raksha AI runs in demo mode with clearly labelled sample data.
-                SOS is only submitted to the real backend when a connection exists.
+                {tr('ui.whenTheBackendIsUnreachableRakshaAi')}
               </p>
             </div>
             <div className="p-4 rounded-lg bg-rs-surface border border-rs-border">
-              <h3 className="font-semibold text-sm text-rs-text mb-2">Not a replacement for emergency services</h3>
+              <h3 className="font-semibold text-sm text-rs-text mb-2">{tr('ui.notAReplacementForEmergencyServices')}</h3>
               <p className="text-xs text-rs-text-3 leading-relaxed">
-                Raksha AI is a preparedness and coordination aid. In life-threatening emergencies, call
-                <strong className="text-rs-text">112</strong> or contact official helplines directly.
+                {tr('ui.rakshaAiIsAPreparednessAndCoordination')}
+                <strong className="text-rs-text">112</strong> {tr('ui.orContactOfficialHelplinesDirectly')}
               </p>
             </div>
           </div>
@@ -331,21 +328,21 @@ export default function Home() {
       {/* FAQ */}
       <section className="py-10 max-w-5xl mx-auto px-4 sm:px-6">
         <div className="text-center mb-8">
-          <h2 className="font-rajdhani font-bold text-2xl text-rs-text">Frequently Asked Questions</h2>
+          <h2 className="font-rajdhani font-bold text-2xl text-rs-text">{tr('ui.frequentlyAskedQuestions')}</h2>
           <p className="text-sm text-rs-text-3 mt-1">
-            Common questions about Raksha AI.
+            {tr('ui.commonQuestionsAboutRakshaAi')}
           </p>
         </div>
         <div className="space-y-3">
           {FAQS.map((faq) => (
             <div key={faq.q} className="card p-4 border border-rs-border">
               <button className="w-full text-left flex items-center justify-between py-3 text-sm font-medium text-rs-text hover:text-rs-blue transition-colors no-underline">
-                {faq.q}
+                {tr(faq.q)}
                 <svg className="w-4 h-4 text-rs-text-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
                 </svg>
               </button>
-              <p className="text-xs text-rs-text-3 pb-2 leading-relaxed">{faq.a}</p>
+              <p className="text-xs text-rs-text-3 pb-2 leading-relaxed">{tr(faq.a)}</p>
             </div>
           ))}
         </div>
@@ -356,13 +353,13 @@ export default function Home() {
         <section className="py-10 bg-rs-blue mx-4 sm:mx-6 lg:mx-auto max-w-5xl rounded-rs-xl mb-8">
           <div className="text-center px-6">
             <h2 className="font-rajdhani font-bold text-2xl text-white mb-2">
-              Ready when disaster strikes
+              {tr('ui.readyWhenDisasterStrikes')}
             </h2>
             <p className="text-blue-100 text-sm mb-6">
-              Set up your profile, enable alerts, and add your family in minutes.
+              {tr('ui.setUpYourProfileEnableAlertsAnd')}
             </p>
             <Link to="/register" className="btn bg-white text-rs-blue hover:bg-blue-50 no-underline font-semibold">
-              Create Free Account
+              {tr('ui.createFreeAccount')}
             </Link>
           </div>
         </section>
@@ -370,17 +367,17 @@ export default function Home() {
 
       {/* Enhanced CTA */}
       <section className="py-10 max-w-5xl mx-auto px-4 sm:px-6 text-center">
-        <h2 className="font-rajdhani font-bold text-2xl text-rs-text mb-3">Get started in minutes</h2>
+        <h2 className="font-rajdhani font-bold text-2xl text-rs-text mb-3">{tr('ui.getStartedInMinutes')}</h2>
         <p className="text-sm text-rs-text-3 mb-6">
-          Create your profile, add your family, and enable alerts so you are ready when it matters.
+          {tr('ui.createYourProfileAddYourFamilyAnd')}
         </p>
         <div className="flex flex-col sm:flex-row gap-3 justify-center">
           {isAuthenticated ? (
-            <Link to="/dashboard" className="btn btn-primary no-underline">Go to Dashboard</Link>
+            <Link to="/dashboard" className="btn btn-primary no-underline">{tr('ui.goToDashboard')}</Link>
           ) : (
-            <Link to="/register" className="btn btn-primary no-underline">Create Free Account</Link>
+            <Link to="/register" className="btn btn-primary no-underline">{tr('ui.createFreeAccount')}</Link>
           )}
-          <Link to="/sos" className="btn btn-danger no-underline">Emergency SOS</Link>
+          <Link to="/sos" className="btn btn-danger no-underline">{tr('ui.emergencySos')}</Link>
         </div>
       </section>
 
@@ -388,14 +385,14 @@ export default function Home() {
       <section className="py-8 bg-rs-surface border-t border-rs-border">
         <div className="max-w-5xl mx-auto px-4 sm:px-6 text-center">
           <p className="text-sm text-rs-text-3">
-            <strong className="text-rs-text">In an immediate emergency?</strong>{' '}
-            Call{' '}
+            <strong className="text-rs-text">{tr('ui.inAnImmediateEmergency')}</strong>{' '}
+            {tr('ui.call')}{' '}
             <a href="tel:112" className="font-bold text-red-500 hover:text-red-400">112</a>
-            {' '}(National Emergency) ·{' '}
+            {' '}{tr('ui.nationalEmergency')}{' '}
             <a href="tel:1078" className="font-bold text-rs-blue hover:text-rs-blue">1078</a>
             {' '}(NDMA) ·{' '}
             <a href="tel:108" className="font-bold text-emerald-500 hover:text-emerald-400">108</a>
-            {' '}(Ambulance)
+            {' '}{tr('ui.ambulance')}
           </p>
         </div>
       </section>
@@ -414,49 +411,48 @@ export default function Home() {
                 <span className="font-rajdhani font-bold text-sm text-rs-text tracking-wide">Raksha AI</span>
               </div>
               <p className="text-xs text-rs-text-3 leading-relaxed">
-                AI-powered disaster preparedness and emergency response for India.
-                Citizens · Responders · Administrators.
+                {tr('ui.aiPoweredDisasterPreparednessAndEmergencyResponse')}
               </p>
             </div>
             <div>
-              <h4 className="text-xs font-bold uppercase tracking-wider text-rs-text-3 mb-3">Platform</h4>
+              <h4 className="text-xs font-bold uppercase tracking-wider text-rs-text-3 mb-3">{tr('ui.platform')}</h4>
               <ul className="space-y-2 text-xs text-rs-text-3">
-                <li><Link to="/dashboard" className="hover:text-rs-blue no-underline">Dashboard</Link></li>
-                <li><Link to="/alerts" className="hover:text-rs-blue no-underline">Alerts</Link></li>
-                <li><Link to="/map" className="hover:text-rs-blue no-underline">Risk Map</Link></li>
-                <li><Link to="/shelters" className="hover:text-rs-blue no-underline">Shelters</Link></li>
-                <li><Link to="/family" className="hover:text-rs-blue no-underline">Family Safety</Link></li>
-                <li><Link to="/vani" className="hover:text-rs-blue no-underline">VANI Assistant</Link></li>
+                <li><Link to="/dashboard" className="hover:text-rs-blue no-underline">{tr('core.dashboard')}</Link></li>
+                <li><Link to="/alerts" className="hover:text-rs-blue no-underline">{tr('core.alerts')}</Link></li>
+                <li><Link to="/map" className="hover:text-rs-blue no-underline">{tr('ui.riskMap')}</Link></li>
+                <li><Link to="/shelters" className="hover:text-rs-blue no-underline">{tr('core.shelters')}</Link></li>
+                <li><Link to="/family" className="hover:text-rs-blue no-underline">{tr('ui.familySafety')}</Link></li>
+                <li><Link to="/vani" className="hover:text-rs-blue no-underline">{tr('ui.vaniAssistant')}</Link></li>
               </ul>
             </div>
             <div>
-              <h4 className="text-xs font-bold uppercase tracking-wider text-rs-text-3 mb-3">Emergency</h4>
+              <h4 className="text-xs font-bold uppercase tracking-wider text-rs-text-3 mb-3">{tr('core.emergency')}</h4>
               <ul className="space-y-2 text-xs text-rs-text-3">
-                <li><Link to="/sos" className="hover:text-rs-blue no-underline">SOS Emergency</Link></li>
-                <li><a href="tel:112" className="hover:text-rs-blue no-underline">112 — National Emergency</a></li>
-                <li><a href="tel:1078" className="hover:text-rs-blue no-underline">1078 — NDMA Helpline</a></li>
-                <li><a href="tel:108" className="hover:text-rs-blue no-underline">108 — Ambulance</a></li>
-                <li><Link to="/about" className="hover:text-rs-blue no-underline">About</Link></li>
+                <li><Link to="/sos" className="hover:text-rs-blue no-underline">{tr('ui.sosEmergency')}</Link></li>
+                <li><a href="tel:112" className="hover:text-rs-blue no-underline">{tr('ui.n112NationalEmergency')}</a></li>
+                <li><a href="tel:1078" className="hover:text-rs-blue no-underline">{tr('ui.n1078NdmaHelpline')}</a></li>
+                <li><a href="tel:108" className="hover:text-rs-blue no-underline">{tr('ui.n108Ambulance')}</a></li>
+                <li><Link to="/about" className="hover:text-rs-blue no-underline">{tr('core.about')}</Link></li>
               </ul>
             </div>
             <div>
-              <h4 className="text-xs font-bold uppercase tracking-wider text-rs-text-3 mb-3">Legal &amp; Safety</h4>
+              <h4 className="text-xs font-bold uppercase tracking-wider text-rs-text-3 mb-3">{tr('ui.legalSafety')}</h4>
               <ul className="space-y-2 text-xs text-rs-text-3">
-                <li><Link to="/about" className="hover:text-rs-blue no-underline">Disclaimer</Link></li>
-                <li className="text-xs text-rs-text-4">Demo mode clearly labelled</li>
-                <li><a href="#" className="hover:text-rs-blue no-underline">Privacy</a></li>
-                <li><a href="#" className="hover:text-rs-blue no-underline">Terms</a></li>
+                <li><Link to="/about" className="hover:text-rs-blue no-underline">{tr('ui.disclaimer2')}</Link></li>
+                <li className="text-xs text-rs-text-4">{tr('ui.unavailableStatesShownHonestly')}</li>
+                <li><a href="#" className="hover:text-rs-blue no-underline">{tr('ui.privacy')}</a></li>
+                <li><a href="#" className="hover:text-rs-blue no-underline">{tr('ui.terms')}</a></li>
               </ul>
             </div>
           </div>
           <div className="border-t border-rs-border pt-6 flex flex-col sm:flex-row justify-between items-center gap-3">
             <p className="text-[10px] text-rs-text-4">
-              Raksha AI — Academic demonstration platform. Not a replacement for official emergency services.
+              {tr('ui.rakshaAiAcademicDemonstrationPlatformNotA')}
             </p>
             <div className="flex gap-4 text-[10px] text-rs-text-4">
-              <span>14 Indian languages</span>
+              <span>{LANGUAGES.length} {tr('ui.languageOptions')}</span>
               <span>·</span>
-              <span>Works offline</span>
+              <span>{tr('ui.limitedOfflineAccess')}</span>
             </div>
           </div>
         </div>

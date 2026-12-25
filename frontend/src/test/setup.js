@@ -17,10 +17,19 @@ Object.defineProperty(window, 'matchMedia', {
 });
 
 // Mock geolocation
+const watchIdRef = { current: null };
 Object.defineProperty(navigator, 'geolocation', {
   value: {
     getCurrentPosition: vi.fn((success, _error) => {
       success({ coords: { latitude: 26.1445, longitude: 91.7362 } });
+    }),
+    watchPosition: vi.fn((success) => {
+      watchIdRef.current += 1;
+      success({ coords: { latitude: 26.1445, longitude: 91.7362, accuracy: 10 } });
+      return watchIdRef.current;
+    }),
+    clearWatch: vi.fn(() => {
+      watchIdRef.current = null;
     }),
   },
 });

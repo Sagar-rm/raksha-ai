@@ -1,6 +1,6 @@
 import os
 import json
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, text, event
 from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import sessionmaker
 from dotenv import load_dotenv
@@ -9,7 +9,9 @@ load_dotenv()
 
 DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///./raksha_ai.db")
 
+# SQLite-specific connect args
 connect_args = {"check_same_thread": False} if DATABASE_URL.startswith("sqlite") else {}
+
 engine = create_engine(
     DATABASE_URL,
     connect_args=connect_args,
@@ -17,6 +19,15 @@ engine = create_engine(
 )
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 Base = declarative_base()
+
+
+# Enable SQLite foreign key enforcement
+@event.listens_for(engine, "connect")
+def set_sqlite_pragma(dbapi_connection, connection_record):
+    if DATABASE_URL.startswith("sqlite"):
+        cursor = dbapi_connection.cursor()
+        cursor.execute("PRAGMA foreign_keys=ON")
+        cursor.close()
 
 
 def get_db():
@@ -27,104 +38,25 @@ def get_db():
         db.close()
 
 
-def _column_exists(db, table: str, column: str) -> bool:
-    if DATABASE_URL.startswith("sqlite"):
-        row = db.execute(text(f"PRAGMA table_info({table})")).fetchall()
-        return any(col[1] == column for col in row)
-    row = db.execute(
-        text(
-            "SELECT 1 FROM information_schema.columns WHERE table_name=:t AND column_name=:c"
-        ),
-        {"t": table, "c": column},
-    ).fetchone()
-    return row is not None
+def init_db():
+    """Initialize database tables and seed data.
 
-
-def _migrate_sqlite_users(db):
-    """Add auth columns to existing users table without touching data."""
-    additions = [
-        ("password_hash", "VARCHAR"),
-        ("email", "VARCHAR"),
-        ("role", "VARCHAR DEFAULT 'citizen'"),
-        ("is_active", "BOOLEAN DEFAULT 1"),
-    ]
-    for column, coltype in additions:
-        if not _column_exists(db, "users", column):
-            db.execute(text(f"ALTER TABLE users ADD COLUMN {column} {coltype}"))
-
-
-def _migrate_sqlite_sos_requests(db):
-    """Add cancelled_at / failure / claim columns if missing."""
-    additions = [
-        ("cancelled_at", "DATETIME"),
-        ("failure_reason", "VARCHAR"),
-        ("acknowledged_at", "DATETIME"),
-        ("acknowledged_by", "INTEGER"),
-        ("dispatched_at", "DATETIME"),
-        ("dispatched_by", "INTEGER"),
-        ("claimed_by", "INTEGER"),
-        ("claimed_at", "DATETIME"),
-    ]
-    for column, coltype in additions:
-        if not _column_exists(db, "sos_requests", column):
-            db.execute(text(f"ALTER TABLE sos_requests ADD COLUMN {column} {coltype}"))
-
-
-def _migrate_sqlite_alerts(db):
-    """Add expires_at / resolved_at columns if missing."""
-    additions = [
-        ("expires_at", "DATETIME"),
-        ("resolved_at", "DATETIME"),
-    ]
-    for column, coltype in additions:
-        if not _column_exists(db, "alerts", column):
-            db.execute(text(f"ALTER TABLE alerts ADD COLUMN {column} {coltype}"))
-
-
-def _migrate_sqlite_family_members(db):
-    """Add location_sharing_consent column if missing."""
-    if not _column_exists(db, "family_members", "location_sharing_consent"):
-        db.execute(text("ALTER TABLE family_members ADD COLUMN location_sharing_consent INTEGER DEFAULT 0"))
-
-
-def _migrate_sqlite_notifications(db):
-    """Add read_at column if missing."""
-    if not _column_exists(db, "notifications", "read_at"):
-        db.execute(text("ALTER TABLE notifications ADD COLUMN read_at DATETIME"))
-
-
-def _migrate_sqlite_responder_teams(db):
-    """Create responder_teams association table if missing (idempotent)."""
-    if DATABASE_URL.startswith("sqlite"):
-        # Check if table exists
-        row = db.execute(text("SELECT 1 FROM sqlite_master WHERE type='table' AND name='responder_teams'")).fetchone()
-        if not row:
-            db.execute(text("""
-                CREATE TABLE responder_teams (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    responder_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-                    team_id INTEGER NOT NULL REFERENCES rescue_teams(id) ON DELETE CASCADE,
-                    assigned_by INTEGER REFERENCES users(id),
-                    assigned_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-                    is_active INTEGER DEFAULT 1,
-                    UNIQUE(responder_id, team_id)
-                )
-            """))
-            db.execute(text("CREATE INDEX ix_responder_teams_responder_id ON responder_teams(responder_id)"))
-            db.execute(text("CREATE INDEX ix_responder_teams_team_id ON responder_teams(team_id)"))
-            db.commit()
-
-
-def _migrate_sqlite_users_approval(db):
-    """Add responder approval columns to users table if missing."""
-    additions = [
-        ("is_approved", "BOOLEAN DEFAULT 1"),
-        ("approved_by", "INTEGER"),
-        ("approved_at", "DATETIME"),
-    ]
-    for column, coltype in additions:
-        if not _column_exists(db, "users", column):
-            db.execute(text(f"ALTER TABLE users ADD COLUMN {column} {coltype}"))
+    For production, use Alembic migrations instead.
+    This function is kept for development/testing convenience.
+    """
+    from models import user, sos_request, alert, family_group, family_message, shelter, rescue_team, responder_team, audit_log, notification
+    Base.metadata.create_all(bind=engine)
+    db = SessionLocal()
+    try:
+        # Demo alerts are no longer seeded at startup. Real alerts are created
+        # by admins (or a future verified official feed).
+        # Unverified shelter addresses, contacts and occupancy are fixtures.
+        # Never populate a new operational database with them.
+        if os.getenv("TEST_MODE", "false").lower() == "true":
+            seed_shelters(db)
+            _seed_rescue_teams(db)
+    finally:
+        db.close()
 
 
 def _seed_rescue_teams(db):
@@ -142,29 +74,8 @@ def _seed_rescue_teams(db):
         db.commit()
 
 
-def init_db():
-    from models import user, sos_request, alert, family_group, shelter, rescue_team, responder_team, audit_log, notification
-    Base.metadata.create_all(bind=engine)
-    db = SessionLocal()
-    try:
-        # Safe, non-destructive migrations for existing SQLite databases
-        if DATABASE_URL.startswith("sqlite"):
-            _migrate_sqlite_users(db)
-            _migrate_sqlite_users_approval(db)
-            _migrate_sqlite_sos_requests(db)
-            _migrate_sqlite_alerts(db)
-            _migrate_sqlite_family_members(db)
-            _migrate_sqlite_notifications(db)
-            _migrate_sqlite_responder_teams(db)
-        _seed_rescue_teams(db)
-        seed_shelters(db)
-        seed_alerts(db)
-    finally:
-        db.close()
-
-
 def seed_shelters(db=None):
-    """Seed the database with real Indian shelter data if empty."""
+    """Load reference fixtures for isolated tests."""
     from models.shelter import Shelter
     own_session = db is None
     if own_session:
@@ -196,64 +107,5 @@ def seed_shelters(db=None):
             db.close()
 
 
-def seed_alerts(db=None):
-    """Seed the database with demo alerts if empty.
-
-    These are clearly marked as demo/source 'demo' and are NOT presented
-    as verified live emergency warnings.
-    """
-    from models.alert import Alert
-    from datetime import datetime, timezone, timedelta
-
-    own_session = db is None
-    if own_session:
-        db = SessionLocal()
-    try:
-        if db.query(Alert).count() == 0:
-            now = datetime.now(timezone.utc)
-            alerts_data = [
-                {
-                    "disaster_type": "flood",
-                    "severity": "critical",
-                    "location_name": "Guwahati, Assam",
-                    "lat": 26.1445, "lng": 91.7362,
-                    "onset_time": now - timedelta(hours=31),
-                    "expires_at": now + timedelta(hours=72),
-                    "description": "Severe flooding due to continuous rainfall. Water levels rising rapidly in Brahmaputra River.",
-                    "status": "active",
-                    "source": "demo",
-                    "affected_population": 2400000,
-                },
-                {
-                    "disaster_type": "cyclone",
-                    "severity": "high",
-                    "location_name": "Bay of Bengal → Odisha Coast",
-                    "lat": 19.8, "lng": 86.5,
-                    "onset_time": now + timedelta(hours=18),
-                    "expires_at": now + timedelta(hours=48),
-                    "description": "Category 3 cyclone approaching Odisha coast. Expected landfall in 18 hours. Wind speeds 120 km/h.",
-                    "status": "active",
-                    "source": "demo",
-                    "affected_population": 8500000,
-                },
-                {
-                    "disaster_type": "heatwave",
-                    "severity": "moderate",
-                    "location_name": "Rajasthan & Gujarat",
-                    "lat": 26.9, "lng": 75.8,
-                    "onset_time": now - timedelta(hours=48),
-                    "expires_at": now + timedelta(hours=24),
-                    "description": "Temperatures exceeding 47°C across western Rajasthan. Heat index dangerously high.",
-                    "status": "active",
-                    "source": "demo",
-                    "affected_population": 15000000,
-                },
-            ]
-            for a in alerts_data:
-                db.add(Alert(**a))
-            db.commit()
-    except Exception:
-        db.rollback()
-    finally:
-        if own_session:
-            db.close()
+# Demo alert seeding was removed: alerts must come from an admin or a
+# verified official source, never from startup fixtures.

@@ -23,3 +23,40 @@ Thumbs.db
 # IDE
 .vscode/settings.json
 .idea/
+
+# Local configuration and credentials
+.env
+.env.*
+!.env.example
+!.env.*.example
+.envrc
+*.pem
+*.key
+*.p12
+*.pfx
+credentials*.json
+service-account*.json
+secrets/
+.aws/
+
+# Local databases, journals and snapshots
+*.db
+*.db-*
+*.db.*
+*.db.backup*
+*.sqlite
+*.sqlite3
+*.sqlite*-*
+*.sqlite*.backup*
+*.dump
+
+# Development environments and generated dependencies
+.venv/
+venv/
+env/
+.pytest_cache/
+node_modules/
+dist/
+dist-*/
+build/
+coverage/

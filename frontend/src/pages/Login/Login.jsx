@@ -1,9 +1,12 @@
+import { useTranslation } from '../../hooks/useTranslation';
 import { useState, useEffect } from 'react';
 import { useNavigate, Link, useLocation } from 'react-router-dom';
 import useAppStore from '../../store/useAppStore';
 import { authService } from '../../services/authService';
+import { LANGUAGES } from '../../constants/languages';
 
 export default function Login() {
+  const tr = useTranslation();
   const navigate = useNavigate();
   const location = useLocation();
   const setUser = useAppStore((s) => s.setUser);
@@ -29,6 +32,9 @@ export default function Login() {
     try {
       const { user } = await authService.login({ email, password });
       setUser(user);
+      if (LANGUAGES.some(l => l.code === user?.language)) {
+        useAppStore.getState().setLanguage(user.language);
+      }
       setAuthLoading(false);
       navigate(rolePath(user?.role));
     } catch (err) {
@@ -58,8 +64,8 @@ export default function Login() {
               <path d="M12 1L3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4z"/>
             </svg>
           </div>
-          <h1 className="font-rajdhani font-bold text-2xl text-rs-text">Sign in to Raksha AI</h1>
-          <p className="text-sm text-rs-text-3 mt-1">Emergency preparedness platform</p>
+          <h1 className="font-rajdhani font-bold text-2xl text-rs-text">{tr('ui.signInToRakshaAi')}</h1>
+          <p className="text-sm text-rs-text-3 mt-1">{tr('ui.emergencyPreparednessPlatform')}</p>
         </div>
 
         <div className="card p-6">
@@ -69,10 +75,9 @@ export default function Login() {
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
               </svg>
               <div>
-                <p className="font-semibold">Responder account pending approval</p>
+                <p className="font-semibold">{tr('ui.responderAccountPendingApproval')}</p>
                 <p className="text-xs text-amber-300 mt-0.5">
-                  Your responder account has been created but requires administrator approval before you can sign in.
-                  Please contact an administrator or wait for approval.
+                  {tr('ui.yourResponderAccountHasBeenCreatedBut')}
                 </p>
               </div>
             </div>
@@ -83,13 +88,13 @@ export default function Login() {
               <svg className="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
               </svg>
-              {error}
+              {tr(error)}
             </div>
           )}
 
           <form onSubmit={handleSubmit} className="space-y-4">
             <div>
-              <label className="label" htmlFor="email">Email address</label>
+              <label className="label" htmlFor="email">{tr('ui.emailAddress')}</label>
               <input
                 id="email"
                 type="email"
@@ -103,7 +108,7 @@ export default function Login() {
             </div>
 
             <div>
-              <label className="label" htmlFor="password">Password</label>
+              <label className="label" htmlFor="password">{tr('ui.password')}</label>
               <div className="relative">
                 <input
                   id="password"
@@ -111,7 +116,7 @@ export default function Login() {
                   required
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Enter your password"
+                  placeholder={tr('ui.enterYourPassword')}
                   className="input pr-10"
                   autoComplete="current-password"
                 />
@@ -142,22 +147,22 @@ export default function Login() {
                     <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"/>
                     <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/>
                   </svg>
-                  Signing in…
+                  {tr('ui.signingIn')}
                 </span>
-              ) : 'Sign In'}
+              ) : tr('core.signIn')}
             </button>
           </form>
 
           <p className="mt-4 text-center text-sm text-rs-text-3">
-            New to Raksha AI?{' '}
+            {tr('ui.newToRakshaAi')}{' '}
             <Link to="/register" className="text-rs-blue font-semibold hover:text-rs-blue-dark">
-              Create account
+              {tr('ui.createAccount')}
             </Link>
           </p>
         </div>
 
         <p className="text-center text-xs text-rs-text-4 mt-4">
-          Emergency? Call <span className="font-bold text-red-600">112</span>
+          {tr('ui.emergencyCall')} <span className="font-bold text-red-600">112</span>
         </p>
       </div>
     </div>

@@ -55,6 +55,15 @@ export const authService = {
     const res = await api.get('/api/auth/me');
     return res.data;
   },
+  async updateProfile(data) {
+    const res = await api.put('/api/auth/me', data);
+    setUser(res.data);
+    return res.data;
+  },
+  async changePassword(data) {
+    const res = await api.put('/api/auth/password', data);
+    return res.data;
+  },
   logout() {
     removeToken();
   },
